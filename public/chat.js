@@ -245,7 +245,7 @@ async function joinSelected(reconnect = false) {
 function displayChat() {
   document.querySelector('#chat-empty').hidden = Boolean(selected);
   document.querySelector('#chat-body').hidden = !selected;
-  const name = selected ? chatName(selected) : 'Mesajlaşma';
+  const name = selected ? chatName(selected) : 'Naber';
   const avatar = document.querySelector('#chat-avatar');
   document.querySelector('#chat-title').textContent = name;
   avatar.hidden = !selected;

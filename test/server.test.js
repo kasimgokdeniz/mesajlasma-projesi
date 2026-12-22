@@ -12,7 +12,7 @@ test('Sunucu HTTP üzerinden ana sayfa, varlıklar ve durum yanıtı sunar', asy
   assert.equal(page.status, 200);
   assert.match(page.headers.get('content-type'), /text\/html/);
   const html = await page.text();
-  assert.match(html, /<title>Mesajlaşma<\/title>/);
+  assert.match(html, /<title>Naber<\/title>/);
   assert.match(html, /href="#register"/);
   assert.match(page.headers.get('content-security-policy'), /default-src 'self'/);
   for (const path of ['/app.js', '/styles.css']) {
