@@ -32,6 +32,17 @@ let selected = null, nextBefore = null, generation = 0, pending = null, sending 
 let joined = false, loading = false, historyLoaded = false, listRequest = 0, listMessage = '';
 let chats = [];
 const rendered = new Map(), writers = new Map();
+const removed = new Set();
+const deleteDialog = document.querySelector('#delete-dialog');
+let deletion;
+deleteDialog.addEventListener('close', async () => {
+  const target = deletion;
+  deletion = null;
+  if (deleteDialog.returnValue !== 'delete' || target?.conversationId !== selected?.id) return;
+  try {
+    await emit('deleteMessage', target);
+  } catch (err) { showError(err.message); }
+});
 
 function updateComposer() {
   messageBox.disabled = !ready || !joined || !socket?.connected;
@@ -73,7 +84,7 @@ async function receive(message) {
   if (message.conversation_id !== selected?.id || rendered.has(message.id)) return;
   const token = generation;
   const decoded = await decode(message, keyring, keyReady);
-  if (token !== generation || rendered.has(message.id)) return;
+  if (token !== generation || rendered.has(message.id) || removed.has(message.id)) return;
   rendered.set(message.id, decoded);
   renderMessages('follow');
   if (joined && !loading && chatState.textContent === 'Henüz mesaj yok. İlk mesajı yazın.') setChatState();
@@ -115,7 +126,23 @@ function renderMessages(scrollMode) {
     const time = document.createElement('time');
     time.dateTime = message.created_at;
     time.textContent = timeFormat.format(date);
-    article.append(text, time);
+    const meta = document.createElement('footer');
+    meta.append(time);
+    if (own) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'delete-message';
+      button.title = 'Mesajı sil';
+      button.setAttribute('aria-label', button.title);
+      button.innerHTML = '<svg aria-hidden="true"><use href="#i-trash"/></svg>';
+      button.onclick = () => {
+        deletion = { conversationId: message.conversation_id, messageId: message.id };
+        deleteDialog.returnValue = '';
+        deleteDialog.showModal();
+      };
+      meta.append(button);
+    }
+    article.append(text, meta);
     nodes.set(message.id, article);
     fragment.append(article);
   }
@@ -196,19 +223,23 @@ async function loadHistory({ before = null, reconnect = false } = {}) {
   setChatState('Mesajlar yükleniyor…');
   try {
     let cursor = before;
+    const stale = reconnect ? new Set(rendered.keys()) : new Set();
+    const oldest = stale.size ? [...stale].reduce((a,b) => BigInt(a) < BigInt(b) ? a : b) : null;
     let page;
     const batch = [];
     do {
       page = await api(`/conversations/${conversationId}/messages${cursor ? `?before=${cursor}` : ''}`);
       if (token !== generation) return;
+      for (const message of page.messages) stale.delete(message.id);
       batch.push(...page.messages.filter(message => !rendered.has(message.id)));
       cursor = page.nextBefore;
-    } while (reconnect && cursor && !page.messages.some(message => rendered.has(message.id)));
+    } while (oldest && cursor && BigInt(cursor) > BigInt(oldest));
 
     const decoded = await Promise.all(batch.map(message => decode(message, ring, readiness)));
     if (token !== generation) return;
-    for (const message of decoded) rendered.set(message.id, message);
-    if (!reconnect) nextBefore = cursor;
+    for (const message of decoded) if (!removed.has(message.id)) rendered.set(message.id, message);
+    for (const id of stale) rendered.delete(id);
+    nextBefore = cursor;
     historyLoaded = true;
     setChatState(rendered.size ? '' : 'Henüz mesaj yok. İlk mesajı yazın.');
     renderMessages(before ? 'anchor' : reconnect ? 'follow' : 'bottom');
@@ -264,6 +295,8 @@ function selectChat(chat) {
   pending = nextBefore = null;
   messageBox.value = '';
   rendered.clear();
+  removed.clear();
+  deleteDialog.close('cancel');
   writers.clear();
   showWriters();
   setChatState('');
@@ -317,8 +350,8 @@ function syncRoute() {
     document.querySelector('#chat-empty h2').textContent = 'Sohbet bekleniyor';
     document.querySelector('#chat-empty p').textContent = 'Sohbet erişilemiyorsa listeyi yenileyin.';
   } else {
-    document.querySelector('#chat-empty h2').textContent = 'Sohbet seçin';
-    document.querySelector('#chat-empty p').textContent = 'Mesajları görmek için listeden bir sohbet açın.';
+    document.querySelector('#chat-empty h2').textContent = 'Kimler var?';
+    document.querySelector('#chat-empty p').textContent = 'Listeden bir sohbet seç ya da yeni birine yaz.';
   }
   document.querySelector('#show-security').href = selected ? `#security/${selected.id}` : '#security';
   if (name === 'security') updateSecurity(route, chat);
@@ -351,6 +384,8 @@ window.addEventListener('account-change', event => {
   selected = pending = nextBefore = null;
   joined = loading = historyLoaded = false;
   rendered.clear();
+  removed.clear();
+  deleteDialog.close('cancel');
   messagesNode.replaceChildren();
   writers.clear();
   showWriters();
@@ -396,6 +431,16 @@ window.addEventListener('account-change', event => {
     connectionStatus.textContent = 'Sohbet bağlantısı kurulamadı. Yenileme düğmesiyle tekrar deneyin.';
     updateComposer();
     if (!connection.active) void api('/auth/me').catch(() => {});
+  });
+  connection.on('messageDeleted', ({ conversationId, messageId }) => {
+    if (socket !== connection) return;
+    if (selected?.id === conversationId) {
+      removed.add(messageId);
+      rendered.delete(messageId);
+      renderMessages('anchor');
+      if (!rendered.size) setChatState(nextBefore ? '' : 'Henüz mesaj yok. İlk mesajı yazın.');
+    }
+    void loadChats().catch(() => {});
   });
   connection.on('message', message => {
     void receive(message);

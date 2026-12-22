@@ -66,6 +66,8 @@ export function renderWritingMessages() {
     messageList.replaceChildren();
     return;
   }
+  for (const id of selection) if (!context.messages.has(id)) selection.delete(id);
+  reportSelection();
   const save = mode.value === 'profile';
   const all = [...context.messages.values()].filter(message => message.encrypted_content && (!save || message.sender_id === context.ring.userId));
   const ordered = all.sort((a, b) => BigInt(a.id) < BigInt(b.id) ? -1 : 1);

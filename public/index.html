@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Naber</title>
+  <script src="/theme.js" defer></script>
   <link rel="stylesheet" href="/styles.css">
   <script src="/socket.io/socket.io.js" defer></script>
   <script src="/app.js" defer></script>
@@ -11,10 +12,13 @@
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" class="icon-library" aria-hidden="true">
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></symbol>
     <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H8l-4 2v-5a7.5 7.5 0 0 1 6.5-12h2a7.5 7.5 0 0 1 7.5 7.5Z"/><path d="M8 10h8M8 14h5"/></symbol>
     <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a5 5 0 0 1 5-5h2a5 5 0 0 1 5 5v2m1-15a3 3 0 0 1 0 6m5 9v-2a5 5 0 0 0-4-5"/></symbol>
     <symbol id="i-group" viewBox="0 0 24 24"><path d="M17 10v8m-4-4h8M3 20v-2a5 5 0 0 1 5-5h2a5 5 0 0 1 4 2"/><circle cx="9" cy="8" r="3"/></symbol>
-    <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></symbol>
     <symbol id="i-analysis" viewBox="0 0 24 24"><path d="M4 19h16M7 15v-4m5 4V5m5 10V8"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4.5 4.5"/></symbol>
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 5v5h-5m5 0a8 8 0 1 0 0 5"/></symbol>
@@ -25,8 +29,13 @@
   </svg>
   <p id="startup" class="startup" role="status">Oturum kontrol ediliyor…</p>
   <section id="auth-screen" class="auth-screen" hidden aria-labelledby="account-title">
+    <div class="poster" aria-hidden="true">
+      <strong>Naber<span>.</span></strong>
+      <img src="/ikili.svg" alt="">
+    </div>
+    <button class="theme icon-button" type="button" aria-label="Tema değiştir"><svg><use href="#i-moon"/></svg></button>
     <div class="auth-card">
-      <div class="brand"><span class="brand-icon"><svg><use href="#i-chat"/></svg></span> Naber</div>
+      <div class="wordmark">Naber<span>.</span></div>
       <h1 id="account-title">Giriş yap</h1>
       <form id="account-form" novalidate>
         <fieldset id="account-fields">
@@ -52,16 +61,17 @@
   </div>
   <main id="chat-screen" class="workspace" hidden>
     <nav class="rail" aria-label="Gezinme">
+      <a class="wordmark" href="#chats">Naber<span>.</span></a>
       <a id="show-chats" class="icon-button" href="#chats" aria-label="Sohbetler" title="Sohbetler"><svg><use href="#i-chat"/></svg></a>
       <a id="show-people" class="icon-button" href="#new-chat" aria-label="Yeni sohbet" title="Yeni sohbet"><svg><use href="#i-people"/></svg></a>
       <a id="show-group" class="icon-button" href="#new-group" aria-label="Yeni grup" title="Yeni grup"><svg><use href="#i-group"/></svg></a>
       <a id="show-settings" class="icon-button" href="#settings" aria-label="Ayarlar" title="Ayarlar"><svg><use href="#i-settings"/></svg></a>
+      <button class="theme icon-button" type="button" aria-label="Tema değiştir"><svg><use href="#i-moon"/></svg></button>
       <span id="account-avatar" class="avatar account-avatar"></span>
       <button id="logout" class="icon-button" type="button" aria-label="Çıkış yap" title="Çıkış yap"><svg><use href="#i-exit"/></svg></button>
     </nav>
     <aside class="sidebar" aria-labelledby="list-title">
       <div class="sidebar-header">
-        <div class="brand"><span class="brand-icon"><svg><use href="#i-chat"/></svg></span> Naber</div>
         <div class="section-heading"><h1 id="list-title">Sohbetler</h1><button id="refresh-chats" class="icon-button" type="button" aria-label="Sohbetleri yenile" title="Sohbetleri yenile"><svg><use href="#i-refresh"/></svg></button></div>
         <label class="search"><svg><use href="#i-search"/></svg><input id="chat-search" type="search" aria-label="Sohbet adına göre ara" placeholder="Sohbetlerde ara"></label>
       </div>
@@ -79,9 +89,10 @@
         <a id="show-writing" class="icon-button" aria-label="Yazar analizi" title="Yazar analizi" hidden><svg><use href="#i-analysis"/></svg></a>
       </header>
       <div id="chat-empty" class="chat-empty">
-        <span class="empty-icon"><svg><use href="#i-chat"/></svg></span>
-        <h2>Sohbet seçin</h2>
-        <p>Mesajları görmek için listeden bir sohbet açın.</p>
+        <img src="/ikili.svg" alt="">
+        <h2>Kimler var?</h2>
+        <p>Listeden bir sohbet seç ya da yeni birine yaz.</p>
+        <a href="#new-chat">Yeni sohbet başlat ↗</a>
       </div>
       <div id="chat-body" class="chat-body" hidden>
         <p id="chat-state" role="status" hidden></p>
@@ -173,5 +184,12 @@
       </div>
     </section>
   </main>
+  <dialog id="delete-dialog" aria-labelledby="delete-title">
+    <form method="dialog">
+      <h2 id="delete-title">Mesaj silinsin mi?</h2>
+      <p>Bu mesaj herkesin sohbetinden silinecek. Bu işlemi geri alamazsın.</p>
+      <div><button value="cancel" class="secondary" autofocus>Vazgeç</button><button value="delete">Herkesten sil</button></div>
+    </form>
+  </dialog>
 </body>
 </html>

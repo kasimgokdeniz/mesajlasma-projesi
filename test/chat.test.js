@@ -115,6 +115,16 @@ test('Gerçek PostgreSQL ve Socket.IO sohbet kabul kontrolleri', {timeout:40000}
   const legacy=await pool.query('INSERT INTO messages(conversation_id,sender_id,content,client_id) VALUES ($1,$2,$3,$4) RETURNING id',[conversationId,users[0].id,'legacy development record',randomUUID()]);
   const page=await(await request(`/conversations/${conversationId}/messages`,undefined,users[3].cookie)).json();const old=page.messages.find(m=>m.id===legacy.rows[0].id);assert.equal(old.encrypted_content,null);assert.match(await decryptMessage(old,users[3].id,[]),/^Eski açık metin kaydı \(E2EE değil\):/);
  });
+ await t.test('Yalnızca gönderen silebilir ve silme tüm üyelere iletilir',async()=>{
+  const sent=await emit(a,'message',await encrypted(privateId,'Silinecek ileti'));
+  const body={conversationId:privateId,messageId:sent.message.id};
+  assert.equal((await emit(b,'deleteMessage',body)).ok,false);
+  assert.equal((await emit(a,'deleteMessage',{...body,conversationId:groupId})).ok,false);
+  const notification=once(b,'messageDeleted',{signal:AbortSignal.timeout(5000)});
+  assert.equal((await emit(a,'deleteMessage',body)).ok,true);
+  assert.deepEqual((await notification)[0],body);
+  assert.equal((await pool.query('SELECT id FROM messages WHERE id=$1',[body.messageId])).rowCount,0);
+ });
  await t.test('Sayfalama, yenileme ve yeniden bağlantıda kalıcı geçmiş',async()=>{
   for(let i=0;i<54;i++)assert.equal((await emit(a,'message',await encrypted(privateId,'history '+i))).ok,true);
   const page=await(await request(`/conversations/${privateId}/messages`,undefined,users[1].cookie)).json();assert.equal(page.messages.length,50);assert.ok(page.nextBefore);

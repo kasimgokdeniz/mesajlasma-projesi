@@ -131,7 +131,16 @@ test('Chrome: özel/grup sohbeti, yazar analizi, IndexedDB geçmişi ve anahtar 
   await navigate(a,'new-chat','#new-chat-screen');
   await cdp.call('Page.reload',{},a);
   const person=JSON.stringify(`#user-list button[data-user-id="${users[1].id}"]`);
-  await until(()=>ev(a,`!document.querySelector('#new-chat-screen').hidden && !!document.querySelector(${person})`));
+  await until(()=>ev(a,`document.querySelector('#new-chat-screen')?.hidden === false && !!document.querySelector(${person})`));
+  assert.equal(await ev(a,`(() => {
+    const before = document.documentElement.dataset.theme;
+    const toggle = document.querySelector('.rail .theme');
+    toggle.click();
+    const changed = before !== document.documentElement.dataset.theme &&
+      localStorage.getItem('naber-theme') === document.documentElement.dataset.theme;
+    toggle.click();
+    return changed && before === document.documentElement.dataset.theme;
+  })()`),true);
   await ev(a,`const search=document.querySelector('#user-search');search.value=${JSON.stringify(users[1].username)};search.dispatchEvent(new Event('input'));true`);
   assert.equal(await ev(a,`document.querySelectorAll('#user-list button').length`),1);
   await ev(a,`document.querySelector(${person}).click();true`);
@@ -144,6 +153,12 @@ test('Chrome: özel/grup sohbeti, yazar analizi, IndexedDB geçmişi ve anahtar 
   await send(a,'unverified');await until(()=>ev(a,`document.querySelector('#error-message').textContent.includes('doğrula')`));
   assert.equal((await pool.query('SELECT 1 FROM messages WHERE conversation_id=$1',[privateId])).rowCount,0);
   await verify(a,privateId);await verify(b,privateId);
+  await send(a,'silme testi');await contains(b,'silme testi');await contains(a,'silme testi');
+  assert.equal(await ev(b,`document.querySelector('.delete-message') === null`),true);
+  await ev(a,`document.querySelector('.delete-message').click();document.querySelector('#delete-dialog [value="cancel"]').click();true`);
+  await until(()=>ev(a,`!document.querySelector('#delete-dialog').open && !!document.querySelector('.delete-message')`));
+  await ev(a,`document.querySelector('.delete-message').click();document.querySelector('#delete-dialog [value="delete"]').click();true`);
+  for (const page of [a,b]) await until(()=>ev(page,`!document.querySelector('#messages article')`));
   const privateText='<img src=x onerror=alert(1)> private-'+randomBytes(16).toString('hex');await send(a,privateText);await contains(b,privateText);await contains(a,privateText);
   const replyText='reply-'+randomBytes(16).toString('hex');
   await ev(b,`document.querySelector('#message').focus();true`);

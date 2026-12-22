@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { Server } from 'socket.io';
 import { createApp } from './app.js';
-import { member, saveMessage, ChatError } from './chat.js';
+import { id, member, saveMessage, ChatError } from './chat.js';
 export function createChatServer(options) {
  const app = createApp(options), server = createServer(app);
  const io = new Server(server, { maxHttpBufferSize: 65536, allowRequest: (req,done) => { const origin=req.headers.origin; done(null,!origin || origin === `${req.socket.encrypted || (process.env.NODE_ENV === 'production' && req.headers['x-forwarded-proto'] === 'https') ? 'https' : 'http'}://${req.headers.host}`); } });
@@ -43,6 +43,18 @@ export function createChatServer(options) {
   });
   run('join',async(body,userId) => { await member(options.pool,body?.conversationId,userId); for(const room of socket.rooms) if(room.startsWith('chat:')) { clear(room.slice(5)); socket.leave(room); } await socket.join(`chat:${body.conversationId}`); return {}; });
   run('message',async(body,userId) => { const message=await saveMessage(options.pool,userId,body); clear(body.conversationId); await broadcast(`chat:${message.conversation_id}`,'message',message); return {message}; });
+  run('deleteMessage', async (body, userId) => {
+    const conversationId = id(body?.conversationId);
+    const messageId = id(body?.messageId);
+    await member(options.pool, conversationId, userId);
+    const result = await options.pool.query(
+      'DELETE FROM messages WHERE id=$1 AND conversation_id=$2 AND sender_id=$3',
+      [messageId, conversationId, userId]
+    );
+    if (!result.rowCount) throw new ChatError('Mesaj bulunamadı veya size ait değil.');
+    await broadcast(`chat:${conversationId}`, 'messageDeleted', { conversationId, messageId });
+    return {};
+  });
   run('typing',async(body,userId) => {
    await member(options.pool,body?.conversationId,userId); if(typeof body.active!=='boolean') throw new ChatError('Geçersiz yazıyor paketi.');
    if (!body.active) clear(body.conversationId);
