@@ -22,8 +22,9 @@ export function createChatServer(options) {
    } catch { recipient.disconnect(true); }
   }));
  };
- io.use(async(socket,next) => { try { await authenticate(socket); next(); } catch { next(new Error('Önce giriş yapın.')); } });
+ io.use(async(socket,next) => { try { socket.data.userId = await authenticate(socket); next(); } catch { next(new Error('Önce giriş yapın.')); } });
  io.on('connection',socket => {
+  socket.join(`user:${socket.data.userId}`);
   const typing=new Map();
   const clear = conversationId => { const entry=typing.get(conversationId); if (!entry) return; clearTimeout(entry.timer); typing.delete(conversationId); void broadcast(`chat:${conversationId}`,'typing',{conversationId,userId:entry.userId,username:entry.username,active:false},socket.id); };
   // Preserve packet order while asynchronous session and membership queries run.
@@ -42,7 +43,45 @@ export function createChatServer(options) {
     });
   });
   run('join',async(body,userId) => { await member(options.pool,body?.conversationId,userId); for(const room of socket.rooms) if(room.startsWith('chat:')) { clear(room.slice(5)); socket.leave(room); } await socket.join(`chat:${body.conversationId}`); return {}; });
-  run('message',async(body,userId) => { const message=await saveMessage(options.pool,userId,body); clear(body.conversationId); await broadcast(`chat:${message.conversation_id}`,'message',message); return {message}; });
+  run('message',async(body,userId) => {
+    const message=await saveMessage(options.pool,userId,body);
+    clear(body.conversationId);
+    const restored = await options.pool.query(
+      'UPDATE conversation_members SET hidden=false WHERE conversation_id=$1 AND hidden AND cleared_through<$2 RETURNING user_id',
+      [message.conversation_id, message.id]);
+    for (const row of restored.rows) io.to(`user:${row.user_id}`).emit('refreshChats');
+    await broadcast(`chat:${message.conversation_id}`,'message',message);
+    return {message};
+  });
+  run('clearConversation', async (body, userId) => {
+    const conversationId = id(body?.conversationId);
+    const result = await options.pool.query(`
+      UPDATE conversation_members SET hidden=true, cleared_through=GREATEST(cleared_through,
+        COALESCE((SELECT MAX(id) FROM messages WHERE conversation_id=$1),0))
+      WHERE conversation_id=$1 AND user_id=$2`, [conversationId,userId]);
+    if (!result.rowCount) throw new ChatError('Bu sohbete erişiminiz yok.',403);
+    io.to(`user:${userId}`).emit('refreshChats');
+    return {};
+  });
+  run('deleteMessages', async (body, userId) => {
+    const conversationId = id(body?.conversationId);
+    const messageIds = body?.messageIds;
+    if (!Array.isArray(messageIds) || !messageIds.length || messageIds.length > 100 ||
+        new Set(messageIds).size !== messageIds.length) throw new ChatError('1–100 farklı mesaj seçin.');
+    messageIds.forEach(id);
+    await member(options.pool, conversationId, userId);
+    // Lock in ID order and delete only if the entire selection belongs to this sender.
+    const result = await options.pool.query(`
+      WITH owned AS (
+        SELECT id FROM messages WHERE conversation_id=$1 AND sender_id=$2 AND id=ANY($3::bigint[])
+        ORDER BY id FOR UPDATE
+      )
+      DELETE FROM messages WHERE id IN (SELECT id FROM owned)
+        AND (SELECT count(*) FROM owned)=cardinality($3::bigint[])`, [conversationId,userId,messageIds]);
+    if (!result.rowCount) throw new ChatError('Seçimde silinmiş veya size ait olmayan mesaj var.');
+    await broadcast(`chat:${conversationId}`, 'messagesDeleted', { conversationId, messageIds });
+    return {};
+  });
   run('deleteMessage', async (body, userId) => {
     const conversationId = id(body?.conversationId);
     const messageId = id(body?.messageId);

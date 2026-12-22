@@ -1,4 +1,5 @@
 import { encryptMessage, decryptMessage } from './crypto.js';
+import { preferences, loadPreferences } from './preferences.js';
 import { setWritingContext, renderWritingMessages } from './writing-panel.js';
 import { Keyring } from './keyring.js';
 
@@ -34,14 +35,84 @@ let chats = [];
 const rendered = new Map(), writers = new Map();
 const removed = new Set();
 const deleteDialog = document.querySelector('#delete-dialog');
-let deletion;
+const selectButton = document.querySelector('#select-messages');
+const selectionBar = document.querySelector('#selection-bar');
+const selectAll = document.querySelector('#select-all');
+const deleteSelected = document.querySelector('#delete-selected');
+const picked = new Set();
+let deletion, selecting = false;
+
+function ownIds() {
+  return [...rendered.values()].filter(m => m.sender_id === keyring?.userId).map(m => m.id);
+}
+function updateSelection() {
+  for (const id of picked) if (!rendered.has(id)) picked.delete(id);
+  const count = ownIds().length;
+  selectButton.hidden = !selected || (!count && !selecting);
+  selectButton.textContent = selecting ? 'Vazgeç' : 'Mesaj seç';
+  selectionBar.hidden = !selecting;
+  messageForm.hidden = selecting;
+  if (!selecting) return;
+  document.querySelector('#selection-count').textContent = picked.size ? picked.size + ' seçildi' : 'Kendi mesajlarını seç';
+  deleteSelected.disabled = !picked.size;
+  selectAll.disabled = !count;
+  selectAll.textContent = count && picked.size === Math.min(count,100) ? 'Seçimi kaldır' : count > 100 ? 'Son 100’ü seç' : 'Tümünü seç';
+  for (const row of messagesNode.querySelectorAll('.outgoing')) {
+    const box = row.querySelector('input');
+    if (box) {
+      box.checked = picked.has(row.dataset.id);
+      box.disabled = !box.checked && picked.size >= 100;
+    }
+  }
+}
+function setSelecting(active) {
+  selecting = active;
+  picked.clear();
+  renderMessages('anchor');
+}
+selectButton.onclick = () => setSelecting(!selecting);
+selectAll.onclick = () => {
+  const ids = ownIds().sort((a,b) => BigInt(a) > BigInt(b) ? -1 : 1).slice(0,100);
+  if (picked.size === ids.length) picked.clear();
+  else {
+    picked.clear();
+    ids.forEach(id => picked.add(id));
+  }
+  updateSelection();
+};
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && selecting && !deleteDialog.open) setSelecting(false);
+});
+function confirmDeletion(chat, ids) {
+  deletion = { conversationId: chat.id, ids, ring: keyring };
+  const label = ids?.length > 1 ? ids.length + ' mesaj' : 'Mesaj';
+  document.querySelector('#delete-title').textContent = ids ? label + ' silinsin mi?' : 'Sohbet silinsin mi?';
+  document.querySelector('#delete-description').textContent = ids
+    ? 'Seçtiğin ' + (ids.length === 1 ? 'mesaj' : 'mesajlar') + ' herkesten silinecek. Bu işlemi geri alamazsın.'
+    : '“' + chatName(chat) + '” ve geçmişi yalnızca senin hesabından kaldırılacak. Yeni mesaj gelirse sohbet eski geçmiş olmadan geri döner.';
+  deleteDialog.querySelector('[value="delete"]').textContent = ids ? 'Herkesten sil' : 'Benden sil';
+  deleteDialog.returnValue = '';
+  deleteDialog.showModal();
+}
+deleteSelected.onclick = () => confirmDeletion(selected, [...picked]);
 deleteDialog.addEventListener('close', async () => {
   const target = deletion;
   deletion = null;
-  if (deleteDialog.returnValue !== 'delete' || target?.conversationId !== selected?.id) return;
+  if (deleteDialog.returnValue !== 'delete' || !target || target.ring !== keyring) return;
+  const {conversationId, ids} = target;
   try {
-    await emit('deleteMessage', target);
-  } catch (err) { showError(err.message); }
+    if (!ids) {
+      await emit('clearConversation', {conversationId});
+      if (target.ring !== keyring) return;
+      if (workspaceRoute?.id === conversationId) location.hash = 'chats';
+      await loadChats();
+      return;
+    }
+    if (conversationId !== selected?.id) return;
+    if (ids.length === 1) await emit('deleteMessage', {conversationId, messageId: ids[0]});
+    else await emit('deleteMessages', {conversationId, messageIds: ids});
+    if (conversationId === selected?.id && selecting) setSelecting(false);
+  } catch (err) { if (keyring === target.ring) showError(err.message); }
 });
 
 function updateComposer() {
@@ -128,18 +199,25 @@ function renderMessages(scrollMode) {
     time.textContent = timeFormat.format(date);
     const meta = document.createElement('footer');
     meta.append(time);
-    if (own) {
+    if (own && selecting) {
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.setAttribute('aria-label', 'Mesajı seç ' + time.textContent);
+      box.onchange = () => {
+        if (box.checked) picked.add(message.id);
+        else picked.delete(message.id);
+        updateSelection();
+      };
+      article.onclick = event => { if (event.target !== box) box.click(); };
+      meta.append(box);
+    } else if (own) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'delete-message';
       button.title = 'Mesajı sil';
       button.setAttribute('aria-label', button.title);
       button.innerHTML = '<svg aria-hidden="true"><use href="#i-trash"/></svg>';
-      button.onclick = () => {
-        deletion = { conversationId: message.conversation_id, messageId: message.id };
-        deleteDialog.returnValue = '';
-        deleteDialog.showModal();
-      };
+      button.onclick = () => confirmDeletion(selected, [message.id]);
       meta.append(button);
     }
     article.append(text, meta);
@@ -147,6 +225,7 @@ function renderMessages(scrollMode) {
     fragment.append(article);
   }
   messagesNode.replaceChildren(fragment);
+  updateSelection();
   if (follow) scroller.scrollTop = scroller.scrollHeight;
   else if (anchor && nodes.has(anchor.dataset.id)) scroller.scrollTop += nodes.get(anchor.dataset.id).getBoundingClientRect().top - offset;
   renderWritingMessages();
@@ -186,7 +265,14 @@ function renderChats() {
       if (location.hash !== hash) location.hash = hash;
       else if (!joined && !loading && socket?.connected) void joinSelected();
     };
-    li.append(button);
+    const remove = document.createElement('button');
+    remove.className = 'remove-chat';
+    remove.type = 'button';
+    remove.title = 'Sohbeti sil';
+    remove.setAttribute('aria-label', chatName(chat) + ' sohbetini sil');
+    remove.innerHTML = '<svg aria-hidden="true"><use href="#i-trash"/></svg>';
+    remove.onclick = () => confirmDeletion(chat);
+    li.append(button, remove);
     return li;
   }));
   listState.textContent = listMessage || (matches.length ? '' : query ? 'Aramanızla eşleşen sohbet yok.' : 'Henüz sohbet yok. Kişilerden bir sohbet başlatın.');
@@ -202,6 +288,11 @@ async function loadChats() {
     const data = await api('/conversations');
     if (request !== listRequest) return;
     chats = data.conversations;
+    if (selected && !chats.some(chat => chat.id === selected.id)) {
+      const closedId = selected.id;
+      selectChat(null);
+      if (workspaceRoute?.id === closedId) location.hash = 'chats';
+    }
     listMessage = '';
   } catch (err) {
     if (request === listRequest) listMessage = 'Sohbetler alınamadı. Listeyi yeniden yükleyin.';
@@ -292,6 +383,8 @@ function selectChat(chat) {
   generation++;
   joined = loading = historyLoaded = false;
   selected = chat;
+  selecting = false;
+  picked.clear();
   pending = nextBefore = null;
   messageBox.value = '';
   rendered.clear();
@@ -366,11 +459,15 @@ function syncRoute() {
   }
 }
 
-window.addEventListener('workspace-route', syncRoute);
+window.addEventListener('workspace-route', () => {
+  if (selecting && workspaceRoute?.name !== 'chats') setSelecting(false);
+  syncRoute();
+});
 
 window.addEventListener('account-change', event => {
   const ring = event.detail ? new Keyring(event.detail.id, api) : null;
   keyring = ring;
+  loadPreferences(ring?.userId);
   ready = false;
   keyReady = ring ? ring.initialize().then(() => {
     if (keyring === ring) { ready = true; updateComposer(); }
@@ -382,6 +479,9 @@ window.addEventListener('account-change', event => {
   generation++;
   listRequest++;
   selected = pending = nextBefore = null;
+  selecting = false;
+  picked.clear();
+  updateSelection();
   joined = loading = historyLoaded = false;
   rendered.clear();
   removed.clear();
@@ -432,16 +532,23 @@ window.addEventListener('account-change', event => {
     updateComposer();
     if (!connection.active) void api('/auth/me').catch(() => {});
   });
-  connection.on('messageDeleted', ({ conversationId, messageId }) => {
+  connection.on('refreshChats', () => {
+    if (socket === connection) void loadChats().catch(() => {});
+  });
+  connection.on('messageDeleted', ({conversationId, messageId}) => removeMessages({conversationId,messageIds:[messageId]}));
+  connection.on('messagesDeleted', removeMessages);
+  function removeMessages({ conversationId, messageIds }) {
     if (socket !== connection) return;
     if (selected?.id === conversationId) {
-      removed.add(messageId);
-      rendered.delete(messageId);
+      for (const messageId of messageIds) {
+        removed.add(messageId);
+        rendered.delete(messageId);
+      }
       renderMessages('anchor');
       if (!rendered.size) setChatState(nextBefore ? '' : 'Henüz mesaj yok. İlk mesajı yazın.');
     }
     void loadChats().catch(() => {});
-  });
+  }
   connection.on('message', message => {
     void receive(message);
     const chat = chats.find(chat => chat.id === message.conversation_id);
@@ -472,13 +579,16 @@ older.onclick = writingOlder.onclick = async () => {
   catch { if (token === generation) setChatState('Geçmiş yüklenemedi. Yeniden deneyin.'); }
 };
 messageBox.onkeydown = event => {
-  if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+  if (!preferences().enter || event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
   event.preventDefault();
   if (!sendButton.disabled) messageForm.requestSubmit();
 };
+document.querySelector('#share-typing').addEventListener('change', () => {
+  if (selected && !preferences().typing) emit('typing', {conversationId: selected.id, active:false}).catch(() => {});
+});
 messageBox.oninput = () => {
   pending = null;
-  if (selected) emit('typing', { conversationId: selected.id, active: Boolean(messageBox.value.trim()) }).catch(() => {});
+  if (selected && preferences().typing) emit('typing', { conversationId: selected.id, active: Boolean(messageBox.value.trim()) }).catch(() => {});
 };
 messageForm.onsubmit = async event => {
   event.preventDefault();

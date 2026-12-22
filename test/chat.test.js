@@ -144,6 +144,34 @@ test('Gerçek PostgreSQL ve Socket.IO sohbet kabul kontrolleri', {timeout:40000}
   on=waitTyping(true);await emit(a,'typing',{conversationId:groupId,active:true});await on;off=waitTyping(false);await emit(a,'message',await encrypted(groupId,'clears'));await off;
   on=waitTyping(true);await emit(a,'typing',{conversationId:groupId,active:true});await on;off=waitTyping(false);a.disconnect();await off;assert.equal(leaked,0);
  });
+ await t.test('Toplu silme kısmi işlem yapmaz, kişisel silme yalnızca kendi geçmişini temizler',async()=>{
+  const aa=await connect(users[0].cookie);
+  const conversationId=groupId;
+  const historyFor=async user=>(await(await request(`/conversations/${groupId}/messages`,undefined,user.cookie)).json()).messages;
+  const listed=async user=>(await(await request('/conversations',undefined,user.cookie)).json()).conversations.some(chat=>chat.id===groupId);
+  const history=await historyFor(users[0]);
+  const mine=history.filter(m=>m.sender_id===users[0].id).map(m=>m.id);
+  const other=history.find(m=>m.sender_id!==users[0].id);
+  assert.equal(mine.length,2);
+  for (const messageIds of [[],[mine[0],mine[0]],[mine[0],other.id],['0'],Array(101).fill(mine[0])]) {
+    assert.equal((await emit(aa,'deleteMessages',{conversationId,messageIds})).ok,false);
+  }
+  assert.equal((await historyFor(users[0])).length,history.length);
+  const event=once(c,'messagesDeleted',{signal:AbortSignal.timeout(5000)});
+  const body={conversationId,messageIds:mine};
+  assert.equal((await emit(aa,'deleteMessages',body)).ok,true);
+  assert.deepEqual((await event)[0],body);
+  assert.equal((await emit(d,'clearConversation',{conversationId})).ok,false);
+  assert.equal((await emit(aa,'clearConversation',{conversationId})).ok,true);
+  assert.equal(await listed(users[0]),false);
+  assert.equal(await listed(users[1]),true);
+  assert.equal((await historyFor(users[0])).length,0);
+  assert.equal((await historyFor(users[1])).length,2);
+  const fresh=await emit(c,'message',await encrypted(groupId,'new',users[2]));
+  assert.equal(await listed(users[0]),true);
+  assert.deepEqual((await historyFor(users[0])).map(m=>m.id),[fresh.message.id]);
+  aa.disconnect();
+ });
  await t.test('Çıkış, iptal ve süresi dolmuş oturum açık bağlantıda işlemi durdurur',async()=>{
   const aa=await connect(users[0].cookie);assert.equal((await request('/auth/logout',{},users[0].cookie)).status,200);
   assert.equal((await emit(aa,'message',{conversationId:groupId,content:'after logout',clientId:randomUUID()})).ok,false);

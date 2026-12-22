@@ -15,12 +15,17 @@ export async function createConversation(pool, userId, body) {
     const result = await client.query('INSERT INTO conversations(kind,name,created_by,private_pair) VALUES ($1,$2,$3,$4) ON CONFLICT(private_pair) DO UPDATE SET private_pair=EXCLUDED.private_pair RETURNING id', [body.kind,name,userId,pair]);
     const conversationId = result.rows[0].id;
     await client.query('INSERT INTO conversation_members(conversation_id,user_id) SELECT $1, unnest($2::bigint[]) ON CONFLICT DO NOTHING', [conversationId,members]);
+    await client.query('UPDATE conversation_members SET hidden=false WHERE conversation_id=$1 AND user_id=$2 AND hidden', [conversationId,userId]);
     await client.query('COMMIT'); return { id: conversationId };
   } catch(e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
 }
 export async function history(pool, userId, conversationId, before) {
   await member(pool, conversationId, userId); if (before !== undefined) id(before);
-  const rows = (await pool.query(`SELECT m.id,m.conversation_id,m.sender_id,u.username,m.content,m.encrypted_content,m.created_at,m.client_id FROM messages m JOIN users u ON u.id=m.sender_id WHERE m.conversation_id=$1 AND ($2::bigint IS NULL OR m.id<$2) ORDER BY m.id DESC LIMIT 51`, [conversationId,before ?? null])).rows;
+  const rows = (await pool.query(`SELECT m.id,m.conversation_id,m.sender_id,u.username,m.content,m.encrypted_content,m.created_at,m.client_id
+    FROM messages m JOIN users u ON u.id=m.sender_id
+    JOIN conversation_members cm ON cm.conversation_id=m.conversation_id AND cm.user_id=$3
+    WHERE m.conversation_id=$1 AND m.id>cm.cleared_through AND ($2::bigint IS NULL OR m.id<$2)
+    ORDER BY m.id DESC LIMIT 51`, [conversationId,before ?? null,userId])).rows;
   const hasMore = rows.length > 50; const messages = rows.slice(0,50).reverse(); return { messages, nextBefore: hasMore ? messages[0].id : null };
 }
 export async function saveMessage(pool, userId, body) {
@@ -63,10 +68,10 @@ export function chatRoutes(pool) {
        (SELECT string_agg(u.username, ', ' ORDER BY u.username)
         FROM conversation_members cm JOIN users u ON u.id = cm.user_id
         WHERE cm.conversation_id = c.id) AS members,
-       (SELECT m.created_at FROM messages m WHERE m.conversation_id = c.id
+       (SELECT m.created_at FROM messages m WHERE m.conversation_id = c.id AND m.id > cm.cleared_through
         ORDER BY m.id DESC LIMIT 1) AS last_message_at
      FROM conversations c JOIN conversation_members cm ON cm.conversation_id = c.id
-     WHERE cm.user_id = $1 ORDER BY c.id DESC`, [req.session.userId]);
+     WHERE cm.user_id = $1 AND NOT cm.hidden ORDER BY last_message_at DESC NULLS LAST, c.id DESC`, [req.session.userId]);
    res.json({ conversations: rows });
  }));
  router.post('/conversations',wrap(async(req,res) => res.status(201).json(await createConversation(pool,req.session.userId,req.body))));

@@ -272,6 +272,20 @@ test('Chrome: özel/grup sohbeti, yazar analizi, IndexedDB geçmişi ve anahtar 
   })()`);
   await until(()=>ev(a,`document.querySelector('#older').hidden && document.querySelectorAll('#messages article').length>55`));
   assert.equal(await ev(a,`document.querySelector('[data-id="${anchor.id}"]').getBoundingClientRect().top`),anchor.top);
+  await ev(a,`document.querySelector('#select-messages').click();
+    document.querySelectorAll('.outgoing')[0].click();
+    document.querySelectorAll('.outgoing')[1].click();true`);
+  assert.equal(await ev(a,`document.querySelector('#selection-count').textContent`),'2 seçildi');
+  const total=await ev(a,`document.querySelectorAll('#messages article').length`);
+  await ev(a,`document.querySelector('#delete-selected').click();document.querySelector('#delete-dialog [value="delete"]').click();true`);
+  await until(()=>ev(a,`document.querySelector('#selection-bar').hidden && document.querySelectorAll('#messages article').length===${total-2}`));
+  await ev(a,`document.querySelector('[data-chat-id="${privateId}"] + .remove-chat').click();document.querySelector('#delete-dialog [value="delete"]').click();true`);
+  await until(()=>ev(a,`location.hash==='#chats' && !document.querySelector('[data-chat-id="${privateId}"]')`));
+  await navigate(a,'settings','#settings-screen');
+  await ev(a,`document.querySelector('#font-size').value='large';
+    document.querySelector('#font-size').dispatchEvent(new Event('change'));
+    document.querySelector('#share-typing').click();document.querySelector('#enter-send').click();true`);
+  assert.equal(await ev(a,`document.documentElement.dataset.font==='large' && !document.querySelector('#compact')`),true);
   await ev(a,`document.querySelector('#logout').click();true`);
   await until(()=>ev(a,`location.hash==='#login' && document.querySelector('#chat-screen').hidden`));
   await ev(a,`location.hash='writing/${privateId}';true`);
@@ -280,6 +294,7 @@ test('Chrome: özel/grup sohbeti, yazar analizi, IndexedDB geçmişi ve anahtar 
   await until(()=>ev(a,`location.hash==='#chats' && document.querySelector('#connection-status').textContent==='Anlık bağlantı açık.'`));
   await navigate(a,'settings','#settings-screen');
   assert.equal(await ev(a,`document.querySelector('#settings-username').textContent`),users[3].username);
+  assert.equal(await ev(a,`document.documentElement.dataset.font==='normal' && document.querySelector('#share-typing').checked && document.querySelector('#enter-send').checked`),true);
   assert.equal(await ev(a,`document.querySelector('#messages').childElementCount + document.querySelector('#writing-messages').childElementCount`),0);
   assert.deepEqual(browserErrors,[]);
 });

@@ -127,7 +127,13 @@ fieldset:disabled #account-status { color: var(--muted); }
 .search input { background: transparent; border: 0; padding: 9px 0; font-weight: 450; }
 .chat-list-scroll { overflow-y: auto; }
 #conversation-list, .people-list { list-style: none; padding: 0; margin: 0; }
-#conversation-list li { padding: 0 8px; }
+#conversation-list li { padding: 0 8px; display: flex; align-items: center; }
+#conversation-list [data-chat-id] { min-width: 0; flex: 1; }
+#conversation-list .remove-chat {
+  width: 36px; min-height: 40px; padding: 8px; color: var(--muted); background: transparent;
+}
+#conversation-list .remove-chat:hover { color: var(--danger); background: var(--danger-bg); }
+#conversation-list .remove-chat svg { width: 17px; }
 #conversation-list button {
   width: 100%;
   min-height: 64px;
@@ -367,6 +373,25 @@ fieldset:disabled #account-status { color: var(--muted); }
 .delete-message { display: grid; place-items: center; width: 28px; height: 28px; color: var(--muted); padding: 0; background: none; border-radius: 8px; }
 .delete-message svg { width: 16px; height: 16px; }
 .delete-message:hover, .delete-message:focus-visible { background: var(--danger-bg); color: var(--danger); }
+.preferences label { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; }
+.preferences small { display: block; font-weight: 400; margin-top: 4px; color: var(--muted); font-size: .8rem; }
+.preferences select { width: min(48%, 180px); }
+.preferences input { appearance: none; cursor: pointer; width: 42px; height: 24px; border: 0; border-radius: 24px; padding: 3px; flex: none; background: var(--muted); }
+.preferences input::before { content: ""; display: block; height: 18px; width: 18px; border-radius: 50%; background: var(--white); }
+.preferences input:checked { background: var(--accent); }
+.preferences input:checked::before { transform: translateX(18px); }
+.sample { background: var(--sent); border-radius: 15px 15px 4px 15px; padding: 12px 16px; width: fit-content; margin-left: auto; }
+[data-font="large"] :is(.bubble p, .sample, #message) { font-size: 1.2rem; }
+[data-font="small"] :is(.bubble p, .sample, #message) { font-size: .875rem; }
+#select-messages, #selection-bar button { padding: 8px 11px; font-size: .85rem; white-space: nowrap; }
+#selection-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 14px; background: var(--white); border-top: 1px solid var(--border); }
+#selection-count { margin-right: auto; font-size: .9rem; }
+#delete-selected { display: flex; gap: 6px; align-items: center; }
+#delete-selected:not(:disabled) { background: #ad3027; color: white; }
+#delete-selected svg { width: 17px; height: 17px; }
+.outgoing:has(input) { cursor: pointer; }
+.outgoing:has(input:checked) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.outgoing input { width: 20px; height: 20px; margin: 4px; cursor: pointer; accent-color: var(--accent); }
 #message-form { padding: 12px clamp(12px, 4vw, 64px) 18px; background: transparent; border: none; }
 #message { border-radius: 22px; padding: 12px 18px; }
 #send { border-radius: 50%; }

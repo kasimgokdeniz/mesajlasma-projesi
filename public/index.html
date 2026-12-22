@@ -86,6 +86,7 @@
         <button id="back-to-chats" class="icon-button" type="button" aria-label="Sohbet listesine dön"><svg><use href="#i-back"/></svg></button>
         <span id="chat-avatar" class="avatar" hidden></span>
         <div class="conversation-heading"><h2 id="chat-title">Naber</h2><p id="typing" role="status" hidden></p></div>
+        <button id="select-messages" class="secondary" type="button" hidden>Mesaj seç</button>
         <a id="show-writing" class="icon-button" aria-label="Yazar analizi" title="Yazar analizi" hidden><svg><use href="#i-analysis"/></svg></a>
       </header>
       <div id="chat-empty" class="chat-empty">
@@ -99,6 +100,11 @@
         <div id="message-scroll" class="message-scroll" tabindex="0" aria-label="Mesaj geçmişi">
           <button id="older" type="button" hidden>Önceki mesajlar</button>
           <div id="messages"></div>
+        </div>
+        <div id="selection-bar" hidden>
+          <strong id="selection-count" role="status"></strong>
+          <button type="button" class="secondary" id="select-all">Tümünü seç</button>
+          <button type="button" id="delete-selected" disabled><svg aria-hidden="true"><use href="#i-trash"/></svg> Sil</button>
         </div>
         <form id="message-form"><textarea id="message" aria-label="Mesaj" placeholder="Bir mesaj yazın" rows="2" maxlength="1000" required disabled></textarea><button id="send" disabled aria-label="Gönder" title="Gönder"><svg><use href="#i-send"/></svg></button></form>
       </div>
@@ -138,6 +144,18 @@
       <div class="tool-heading"><h2 id="settings-title">Ayarlar</h2></div>
       <div class="tool-content">
         <div class="tool-card account-card"><span id="settings-avatar" class="avatar" aria-hidden="true"></span><div><p class="muted">Kullanıcı adı</p><strong id="settings-username"></strong></div></div>
+        <section class="tool-card preferences">
+          <h3>Görünüm</h3>
+          <label>Tema<select id="theme-choice"><option value="system">Cihaz ayarı</option><option value="light">Aydınlık</option><option value="dark">Karanlık</option></select></label>
+          <label>Mesaj yazı boyutu<select id="font-size"><option value="small">Küçük</option><option value="normal">Normal</option><option value="large">Büyük</option></select></label>
+          <div class="sample" aria-label="Mesaj önizlemesi">Naber, bugün nasılsın?</div>
+        </section>
+        <section class="tool-card preferences">
+          <h3>Mesajlaşma</h3>
+          <label><span>Enter ile gönder<small>Kapalıyken Enter yeni satır açar.</small></span><input type="checkbox" id="enter-send" checked></label>
+          <label><span>Yazdığımı göster<small>Mesaj yazarken diğer kişiler “yazıyor” bilgisini görür.</small></span><input type="checkbox" id="share-typing" checked></label>
+          <p class="muted">Sohbet tercihlerin bu tarayıcıda saklanır.</p>
+        </section>
         <a id="show-security" class="tool-link" href="#security"><svg aria-hidden="true"><use href="#i-lock"/></svg> Güvenlik</a>
       </div>
     </section>
@@ -187,7 +205,7 @@
   <dialog id="delete-dialog" aria-labelledby="delete-title">
     <form method="dialog">
       <h2 id="delete-title">Mesaj silinsin mi?</h2>
-      <p>Bu mesaj herkesin sohbetinden silinecek. Bu işlemi geri alamazsın.</p>
+      <p id="delete-description"></p>
       <div><button value="cancel" class="secondary" autofocus>Vazgeç</button><button value="delete">Herkesten sil</button></div>
     </form>
   </dialog>
