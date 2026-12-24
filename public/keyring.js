@@ -27,14 +27,22 @@ export class Keyring {
     const remote=directory.key;
     const matching=remote && await Promise.all(saved.keys.map(async k=>({k,match:await fingerprint(k.publicKey)===await fingerprint(remote.public_key)})));
     const found=matching?.find(x=>x.match)?.k;
-    if(found && !reset){if(found.version && found.version!==remote.key_version)saved.keys.push({...found,version:remote.key_version});else found.version=remote.key_version;await storage(this.userId,saved);return;}
+    if(found && !reset){
+      if(found.version && found.version!==remote.key_version) saved.keys.push({...found,version:remote.key_version});
+      else found.version=remote.key_version;
+      saved.pins[this.userId] = await fingerprint(found.publicKey);
+      await storage(this.userId,saved);
+      return;
+    }
     if(remote && !reset) throw new Error('Bu hesabın yerel anahtarı bulunamadı. Eski tarayıcı profilini kullanın veya “Anahtarı yenile” ile yalnızca gelecek mesajlar için yeni anahtar oluşturun.');
     if(reset && !this.confirm('Anahtar yenilensin mi? Diğer üyeler yeni parmak izini tekrar doğrulamalı. Kaybolan anahtarla şifrelenmiş geçmiş kurtarılamaz.')) return;
     const local=await identity();
     // Persist before publishing: a lost response can be recovered by matching the public key.
     saved.keys.push(local);await storage(this.userId,saved);
     const result=await this.api('/keys',{userId:this.userId,publicKey:local.publicKey,expectedVersion:remote?.key_version ?? 0});
-    local.version=result.key.key_version;await storage(this.userId,saved);
+    local.version=result.key.key_version;
+    saved.pins[this.userId] = await fingerprint(local.publicKey);
+    await storage(this.userId,saved);
   });}
   async keys() {return (await storage(this.userId))?.keys ?? [];}
   async ownFingerprint() {
@@ -52,8 +60,18 @@ export class Keyring {
       const prints=await Promise.all(keys.map(async k=>({...k,print:await fingerprint(k.public_key)})));
       const own=prints.find(k=>k.user_id===this.userId);
       if(!own || !await Promise.all(saved.keys.map(k=>fingerprint(k.publicKey))).then(values=>values.includes(own.print))) throw new Error('Kendi açık anahtarınız yerel anahtarla eşleşmiyor. Gönderim durduruldu; sayfayı yenileyin.');
-      const changed=prints.filter(k=>saved.pins[k.user_id]!==k.print);
-      if(changed.length && !verify) throw new Error('İlk veya değişmiş üye anahtarı var. “Üye anahtarlarını doğrula” düğmesiyle parmak izlerini karşılaştırın.');
+      const changed = prints.filter(k => k.user_id !== this.userId && saved.pins[k.user_id] && saved.pins[k.user_id] !== k.print);
+      if (changed.length && !verify) {
+        const error = new Error('Anahtarı değişmiş üyeler: '+changed.map(k=>k.username).join(', ')+'. Güvenlik ekranında yeni parmak izlerini karşılaştırın.');
+        error.code = 'KEY_CHANGED';
+        throw error;
+      }
+      // First use remembers a key without claiming an independent identity check.
+      const first = prints.filter(k => !saved.pins[k.user_id]);
+      if (!verify && first.length) {
+        for (const k of first) saved.pins[k.user_id] = k.print;
+        await storage(this.userId,saved);
+      }
       if(verify){
         const text=prints.map(k=>`${k.username} (v${k.key_version})${saved.pins[k.user_id] && saved.pins[k.user_id]!==k.print?' — DEĞİŞTİ':''}\n${k.print}`).join('\n\n');
         if(!this.confirm(`Parmak izlerini her üyenin kendi ekranındaki değerle, yüz yüze veya başka güvenilir kanaldan karşılaştırın. İlk anahtar sunucudan gelir; karşılaştırma yapılmadan kimlik doğrulanmış sayılmaz.\n\n${text}\n\nKarşılaştırdınız ve tümünü onaylıyor musunuz?`)) throw new Error('Anahtar doğrulaması tamamlanmadı.');

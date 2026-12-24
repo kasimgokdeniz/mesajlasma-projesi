@@ -42,7 +42,7 @@ test('Chrome: özel/grup sohbeti, yazar analizi, IndexedDB geçmişi ve anahtar 
     if(within && !within.startsWith('..') && !within.includes(':'))await rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:200});
   });
   await migrate(pool);server.listen(0,'127.0.0.1');await once(server,'listening');const base=`http://127.0.0.1:${server.address().port}`;
-  chrome=spawn(executable,['--headless=new','--disable-gpu','--no-first-run','--no-default-browser-check','--remote-debugging-port=0',`--user-data-dir=${profile}`,'about:blank'],{stdio:'ignore',windowsHide:true});
+  chrome=spawn(executable,['--headless=new','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--disable-gpu','--no-first-run','--no-default-browser-check','--remote-debugging-port=0',`--user-data-dir=${profile}`,'about:blank'],{stdio:'ignore',windowsHide:true});
   chrome.on('error',()=>{});
   const port=await until(async()=>{try{return (await readFile(join(profile,'DevToolsActivePort'),'utf8')).split('\n')[0];}catch{return false;}});
   const version=await(await fetch(`http://127.0.0.1:${port}/json/version`)).json();const ws=new WebSocket(version.webSocketDebuggerUrl);await once(ws,'open');cdp=new CDP(ws);
@@ -111,7 +111,7 @@ test('Chrome: özel/grup sohbeti, yazar analizi, IndexedDB geçmişi ve anahtar 
     const directory=await ev(page,`api('/conversations/${id}/keys')`);
     for(const key of directory.keys){const index=users.findIndex(u=>u.id===key.user_id);assert.ok(index>=0);assert.deepEqual(await ev(pages[index],`import('/keyring.js').then(async({Keyring})=>(await new Keyring(currentUser.id,api).keys()).at(-1).publicKey)`),key.public_key);}
     await navigate(page,`security/${id}`,'#security-screen');
-    await until(()=>ev(page,`!document.querySelector('#verify-keys').disabled`));
+    await until(()=>ev(page,`!document.querySelector('#verify-keys').disabled && !document.querySelector('#verify-keys').hidden`));
     await ev(page,`document.querySelector('#verify-keys').click();true`);
     await until(()=>ev(page,`document.querySelector('#security-status').textContent==='Üye anahtarları bu tarayıcıda onaylandı.'`));
     await open(page,id);
@@ -131,7 +131,7 @@ test('Chrome: özel/grup sohbeti, yazar analizi, IndexedDB geçmişi ve anahtar 
   await navigate(a,'new-chat','#new-chat-screen');
   await cdp.call('Page.reload',{},a);
   const person=JSON.stringify(`#user-list button[data-user-id="${users[1].id}"]`);
-  await until(()=>ev(a,`document.querySelector('#new-chat-screen')?.hidden === false && !!document.querySelector(${person})`));
+  await until(()=>ev(a,`document.querySelector('#new-chat-screen')?.hidden === false && !!document.querySelector('.rail .theme')?.onclick && !!document.querySelector(${person})`));
   assert.equal(await ev(a,`(() => {
     const before = document.documentElement.dataset.theme;
     const toggle = document.querySelector('.rail .theme');
@@ -150,13 +150,84 @@ test('Chrome: özel/grup sohbeti, yazar analizi, IndexedDB geçmişi ve anahtar 
   await until(()=>ev(b,`!!document.querySelector(${firstUser})`));
   await ev(b,`document.querySelector(${firstUser}).click();true`);
   await until(()=>ev(b,`location.hash==='#chats/${privateId}' && !document.querySelector('#message').disabled`));
-  await send(a,'unverified');await until(()=>ev(a,`document.querySelector('#error-message').textContent.includes('doğrula')`));
-  assert.equal((await pool.query('SELECT 1 FROM messages WHERE conversation_id=$1',[privateId])).rowCount,0);
-  await verify(a,privateId);await verify(b,privateId);
+  // Both pages pin the keys before either user sends a message.
+  for (const page of [a,b]) {
+    await until(()=>ev(page,`document.querySelector('#key-state').textContent==='Uçtan uca şifreli'`));
+    assert.equal(await ev(page,`new Promise(resolve=>{
+      const db=indexedDB.open('messaging-e2ee-v1');
+      db.onsuccess=()=>{
+        const request=db.result.transaction('accounts').objectStore('accounts').get(currentUser.id);
+        request.onsuccess=()=>{resolve(Object.keys(request.result.pins).length);db.result.close();};
+      };
+    })`),2);
+  }
+  await navigate(a,'security/'+privateId,'#security-screen');
+  await until(()=>ev(a,`!document.querySelector('#member-prints').hidden && document.querySelector('#verify-keys').hidden`));
+  await open(a,privateId);
+  // First send must work without opening a confirmation dialog.
   await send(a,'silme testi');await contains(b,'silme testi');await contains(a,'silme testi');
   assert.equal(await ev(b,`document.querySelector('.delete-message') === null`),true);
+  await cdp.call('Page.bringToFront',{},b);
+  await until(()=>ev(a,`!!document.querySelector('.tick.read')`));
+  await ev(b,`document.querySelector('[title="Emoji tepkisi"]').click();document.querySelector('#reactions button').click();true`);
+  await until(()=>ev(a,`document.querySelector('.reaction-chip')?.textContent==='👍'`));
+  await ev(a,`document.querySelector('[title="Mesajı düzenle"]').click();document.querySelector('#editor textarea').value='yeni silme testi';document.querySelector('#editor form').requestSubmit();true`);
+  await contains(b,'yeni silme testi');
+  await until(()=>ev(a,`!document.querySelector('#editor').open && !!document.querySelector('.bubble small')`));
   await ev(a,`document.querySelector('.delete-message').click();document.querySelector('#delete-dialog [value="cancel"]').click();true`);
   await until(()=>ev(a,`!document.querySelector('#delete-dialog').open && !!document.querySelector('.delete-message')`));
+  await ev(a,`document.querySelector('.delete-message').click();document.querySelector('#delete-dialog [value="delete"]').click();true`);
+  for (const page of [a,b]) await until(()=>ev(page,`!document.querySelector('#messages article')`));
+  await cdp.call('Page.bringToFront',{},a);
+  // Simulate a muted microphone on the first attempt, then retry with the normal test input.
+  await cdp.call('Runtime.evaluate',{userGesture:true,expression:`(() => {
+    const devices = navigator.mediaDevices;
+    const get = devices.getUserMedia.bind(devices);
+    devices.getUserMedia = async constraints => {
+      devices.getUserMedia = get;
+      const stream = await get(constraints);
+      stream.getAudioTracks()[0].enabled = false;
+      return stream;
+    };
+    document.querySelector('#mic').click();
+  })()`},a);
+  await until(()=>ev(a,`!document.querySelector('#stop-recording').hidden`));
+  await delay(600);
+  await ev(a,`document.querySelector('#stop-recording').click();true`);
+  await until(()=>ev(a,`document.querySelector('#recording p').textContent.includes('Ses algılanmadı')`));
+  assert.equal(await ev(a,`document.querySelector('#send-recording').hidden`),true);
+  await cdp.call('Runtime.evaluate',{userGesture:true,expression:`document.querySelector('#retry-recording').click()`},a);
+  await until(()=>ev(a,`!document.querySelector('#stop-recording').hidden`));
+  await until(()=>ev(a,`!document.querySelector('#mic-level').hidden && document.querySelector('#mic-level').value>0`));
+  await delay(900);
+  await ev(a,`document.querySelector('#stop-recording').click();true`);
+  await until(()=>ev(a,`document.querySelector('#recording audio').readyState>=2`));
+  await ev(a,`document.querySelector('#send-recording').click();true`);
+  await until(()=>ev(b,`document.querySelector('.incoming audio')?.readyState>=1`));
+  await cdp.call('Page.bringToFront',{},b);
+  // Inspect the decoded samples without playing test audio through the speakers.
+  for (const [page,selector] of [[a,'.outgoing audio'],[b,'.incoming audio']]) {
+    const result = await cdp.call('Runtime.evaluate',{userGesture:true,awaitPromise:true,returnByValue:true,
+      expression:`(async()=>{
+        const audio=document.querySelector('${selector}');
+        if (audio.muted || !audio.volume) return false;
+        const ctx=new AudioContext();
+        const analyser=ctx.createAnalyser();
+        ctx.createMediaElementSource(audio).connect(analyser);
+        const samples=new Float32Array(analyser.fftSize);
+        try {
+          await ctx.resume();
+          await audio.play();
+          for(let i=0;i<100 && !audio.ended;i++){
+            await new Promise(r=>setTimeout(r,25));
+            analyser.getFloatTimeDomainData(samples);
+            if(samples.some(v=>Math.abs(v)>0.01)) return true;
+          }
+          return false;
+        } finally { audio.pause(); await ctx.close(); }
+      })()`},page);
+    assert.equal(result.result.value,true,selector+' ses içermeli');
+  }
   await ev(a,`document.querySelector('.delete-message').click();document.querySelector('#delete-dialog [value="delete"]').click();true`);
   for (const page of [a,b]) await until(()=>ev(page,`!document.querySelector('#messages article')`));
   const privateText='<img src=x onerror=alert(1)> private-'+randomBytes(16).toString('hex');await send(a,privateText);await contains(b,privateText);await contains(a,privateText);
@@ -203,7 +274,10 @@ test('Chrome: özel/grup sohbeti, yazar analizi, IndexedDB geçmişi ve anahtar 
   const writingStatus=(page,text)=>until(()=>ev(page,`document.querySelector('#writing-status').textContent.startsWith(${JSON.stringify(text)})`));
   const runWriting=page=>ev(page,"document.querySelector('#writing-action').click();true");
   for(const text of examples){await send(a,text);await contains(a,text);await contains(b,text);}
+  await until(()=>ev(b,`document.querySelector('.incoming .style-badge')?.textContent.includes('Yeterli mesaj yok')`));
   await ev(a,"document.querySelector('#show-writing').click();true");
+  await until(()=>ev(a,"!document.querySelector('#writing-screen').hidden && document.querySelector('#author-progress').textContent.includes('mesaj')"));
+  await ev(a,"document.querySelector('#manual-writing').open=true");
   await until(()=>ev(a,"!document.querySelector('#writing-controls').hidden"));
   await ev(a, "const mode=document.querySelector('#writing-mode');mode.value='profile';mode.dispatchEvent(new Event('change'));true");
   await runWriting(a);await writingStatus(a,'Örnek yok');
@@ -214,10 +288,14 @@ test('Chrome: özel/grup sohbeti, yazar analizi, IndexedDB geçmişi ve anahtar 
   const savedProfile=await ev(b,'api('+JSON.stringify(profilePath)+')');
   assert.notDeepEqual(savedProfile.profile.encrypted_profile,firstProfile.profile.encrypted_profile);
   await cdp.call('Page.reload',{},a);
+  await until(()=>ev(a,`location.hash==='#writing/${privateId}' && document.querySelector('#author-progress')?.textContent.includes('3 mesaj')`));
+  await ev(a,"document.querySelector('#manual-writing').open=true");
   await until(()=>ev(a,`location.hash==='#writing/${privateId}' && document.querySelector('#writing-profile').textContent.includes('profiliniz var') && !!document.querySelector('#writing-messages input:not(:disabled)')`));
   await open(a,privateId);
   for(const text of examples)assert.ok(!JSON.stringify(savedProfile).includes(text));
   await ev(b,"document.querySelector('#show-writing').click();true");
+  await until(()=>ev(b,"!document.querySelector('#writing-screen').hidden"));
+  await ev(b,"document.querySelector('#manual-writing').open=true");
   await until(()=>ev(b,"!!document.querySelector('#writing-messages input')"));
   await choose(b,[privateText]);await runWriting(b);await writingStatus(b,'Yetersiz metin');
   await choose(b,[privateText]);
@@ -226,6 +304,14 @@ test('Chrome: özel/grup sohbeti, yazar analizi, IndexedDB geçmişi ve anahtar 
   for(const text of candidates){await send(a,text);await contains(a,text);await contains(b,text);}
   await choose(b,candidates);await runWriting(b);await writingStatus(b,'Uyum');
   assert.deepEqual(await ev(b,'api('+JSON.stringify(profilePath)+')'),savedProfile);
+  await open(b,privateId);
+  const newText = 'HEY!!! HEMEN GEL BURAYA!!! BU NEDİR BÖYLE??? 😮😮';
+  await send(a,newText);
+  await contains(b,newText);
+  await until(()=>ev(b,`document.querySelector('.incoming:last-child .style-badge')?.dataset.status==='different'`));
+  await ev(b,`document.querySelector('.incoming:last-child .style-badge').click();true`);
+  assert.equal(await ev(b,`document.querySelector('#analysis-detail').textContent.includes('önceki 5 mesaj')`),true);
+  await ev(b,`document.querySelector('#analysis-info').close();true`);
   await navigate(a,'new-group','#new-group-screen');
   const groupSelectors=[users[1].id,users[2].id].map(id=>`#group-members input[value="${id}"]`);
   await until(()=>ev(a,`!!document.querySelector(${JSON.stringify(groupSelectors[0])})`));
@@ -235,7 +321,7 @@ test('Chrome: özel/grup sohbeti, yazar analizi, IndexedDB geçmişi ve anahtar 
   assert.equal(await ev(a,`document.querySelectorAll('#selected-members li').length`),2);
   await ev(a,`document.querySelector('#group-form').requestSubmit();true`);
   const groupId=await created();
-  for(const page of [a,b,c]){await open(page,groupId);await verify(page,groupId);}
+  for(const page of [a,b,c]) await open(page,groupId);
   const groupTexts=[];
   for(const page of [a,b,c]){const text='group-'+randomBytes(16).toString('hex');groupTexts.push(text);await send(page,text);for(const reader of [a,b,c])await contains(reader,text);}
   await cdp.call('Page.reload',{},c);await until(()=>ev(c,`typeof currentUser!=='undefined' && !!currentUser && document.querySelector('#connection-status').textContent==='Anlık bağlantı açık.'`));await open(c,groupId);for(const text of groupTexts)await contains(c,text);
@@ -256,7 +342,9 @@ test('Chrome: özel/grup sohbeti, yazar analizi, IndexedDB geçmişi ve anahtar 
   await until(()=>ev(c,`document.querySelector('#messages').textContent.includes('Mesaj açılamadı')`));
   await send(a,'after-key-change');await until(()=>ev(a,`document.querySelector('#error-message').textContent.includes('değişmiş')`));
   assert.equal((await pool.query('SELECT 1 FROM messages WHERE conversation_id=$1',[groupId])).rowCount,3);
-  await verify(a,groupId);await verify(c,groupId);const fresh='fresh-'+randomBytes(12).toString('hex');await send(a,fresh);await contains(c,fresh);
+  await verify(a,groupId);
+  await until(()=>ev(c,`document.querySelector('#key-state').textContent==='Uçtan uca şifreli'`));
+  const fresh='fresh-'+randomBytes(12).toString('hex');await send(a,fresh);await contains(c,fresh);
   // Add legacy messages to the test conversation to exercise the history boundary.
   await pool.query(`INSERT INTO messages(conversation_id,sender_id,content)
     SELECT $1,$2,'Test geçmişi ' || n FROM generate_series(1,55) AS n`,[privateId,users[0].id]);

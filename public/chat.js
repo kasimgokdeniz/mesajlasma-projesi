@@ -1,4 +1,6 @@
-import { encryptMessage, decryptMessage } from './crypto.js';
+import { analysisBadge, updateAnalysis, resetAnalysis } from './author-view.js';
+import { decorate, record, closeActions } from './message-actions.js';
+import { encryptMessage, decryptVoice, decryptMessage, fingerprint } from './crypto.js';
 import { preferences, loadPreferences } from './preferences.js';
 import { setWritingContext, renderWritingMessages } from './writing-panel.js';
 import { Keyring } from './keyring.js';
@@ -6,6 +8,8 @@ import { Keyring } from './keyring.js';
 const chatState = document.querySelector('#chat-state');
 const messageBox = document.querySelector('#message');
 const messageForm = document.querySelector('#message-form');
+const mic = document.querySelector('#mic');
+mic.onclick = () => record(selected.id,keyring,emit);
 const sendButton = document.querySelector('#send');
 const messagesNode = document.querySelector('#messages');
 const scroller = document.querySelector('#message-scroll');
@@ -117,7 +121,7 @@ deleteDialog.addEventListener('close', async () => {
 
 function updateComposer() {
   messageBox.disabled = !ready || !joined || !socket?.connected;
-  sendButton.disabled = messageBox.disabled || sending;
+  mic.disabled = sendButton.disabled = messageBox.disabled || sending;
 }
 
 function setChatState(message = '') {
@@ -145,18 +149,77 @@ function emit(event, body) {
 async function decode(message, ring, readiness) {
   try {
     await readiness;
+    if (message.voice) {
+      const blob = await decryptVoice(message,ring.userId,await ring.keys());
+      return {...message,blob,decrypted:true};
+    }
     return { ...message, content: await decryptMessage(message, ring.userId, await ring.keys()), decrypted: true };
   } catch (err) {
     return { ...message, content: err.message, decrypted: false };
   }
 }
 
+const states = new Map();
+const audioNodes = new Map();
+const reading = new Set();
+function dispose(id) {
+  const audio = audioNodes.get(id);
+  if (audio) {
+    audio.pause();
+    URL.revokeObjectURL(audio.src);
+    audioNodes.delete(id);
+  }
+  states.delete(id);
+  rendered.delete(id);
+}
+function resetMessages() {
+  resetAnalysis();
+  closeActions();
+  for (const id of audioNodes.keys()) dispose(id);
+  states.clear();
+  rendered.clear();
+  reading.clear();
+}
+
+function merge(message) {
+  const current = rendered.get(message.id);
+  if (removed.has(message.id) || current?.revision > message.revision) return;
+  const state = states.get(message.id);
+  if (state?.revision === message.revision && state.state_version > message.state_version) Object.assign(message,state);
+  if (current?.state_version > message.state_version) return;
+  rendered.set(message.id,message);
+}
+function markVisible() {
+  if (!joined || !socket?.connected || document.hidden || workspaceRoute?.name !== 'chats' || document.querySelector('dialog[open]')) return;
+  const bounds = scroller.getBoundingClientRect();
+  for (const row of messagesNode.querySelectorAll('.incoming')) {
+    const m = rendered.get(row.dataset.id);
+    if (!m?.decrypted || m.readers.includes(keyring.userId)) continue;
+    const rect = row.getBoundingClientRect();
+    if (!rect.height || Math.min(bounds.bottom,rect.bottom)-Math.max(bounds.top,rect.top) < Math.min(40,rect.height/2)) continue;
+    const key = m.id+'-'+m.revision;
+    if (reading.has(key)) continue;
+    reading.add(key);
+    emit('read',{conversationId:selected.id,messageId:m.id,revision:m.revision})
+      .catch(()=>{}).finally(()=>reading.delete(key));
+  }
+}
+let frame;
+function scheduleRead() {
+  cancelAnimationFrame(frame);
+  frame = requestAnimationFrame(markVisible);
+}
+scroller.addEventListener('scroll',scheduleRead);
+document.addEventListener('visibilitychange',scheduleRead);
+document.addEventListener('close',scheduleRead,true);
+window.addEventListener('resize',scheduleRead);
+
 async function receive(message) {
-  if (message.conversation_id !== selected?.id || rendered.has(message.id)) return;
+  if (message.conversation_id !== selected?.id || rendered.get(message.id)?.revision >= message.revision) return;
   const token = generation;
   const decoded = await decode(message, keyring, keyReady);
-  if (token !== generation || rendered.has(message.id) || removed.has(message.id)) return;
-  rendered.set(message.id, decoded);
+  if (token !== generation || removed.has(message.id)) return;
+  merge(decoded);
   renderMessages('follow');
   if (joined && !loading && chatState.textContent === 'Henüz mesaj yok. İlk mesajı yazın.') setChatState();
 }
@@ -169,10 +232,12 @@ function renderMessages(scrollMode) {
   const offset = anchor?.getBoundingClientRect().top;
   older.hidden = writingOlder.hidden = !nextBefore;
   const nodes = new Map();
-  const fragment = document.createDocumentFragment();
+  const rows = [];
+  const count = selected?.members.split(', ').length;
   let previousDay;
 
   const ordered = [...rendered.values()].sort((a, b) => BigInt(a.id) < BigInt(b.id) ? -1 : 1);
+  const results = updateAnalysis(ordered);
   for (const message of ordered) {
     const date = new Date(message.created_at);
     const day = dateFormat.format(date);
@@ -180,10 +245,10 @@ function renderMessages(scrollMode) {
       const divider = document.createElement('div');
       divider.className = 'day-divider';
       divider.textContent = day;
-      fragment.append(divider);
+      rows.push(divider);
       previousDay = day;
     }
-    const article = document.createElement('article');
+    let article = document.createElement('article');
     const own = message.sender_id === keyring?.userId;
     article.className = own ? 'bubble outgoing' : 'bubble incoming';
     article.dataset.id = message.id;
@@ -192,12 +257,34 @@ function renderMessages(scrollMode) {
       author.textContent = message.username;
       article.append(author);
     }
-    const text = document.createElement('p');
-    text.textContent = message.content;
+    if (message.blob) {
+      let audio = audioNodes.get(message.id);
+      if (!audio) {
+        audio = document.createElement('audio');
+        audio.controls = true;
+        audio.preload = 'metadata';
+        audio.src = URL.createObjectURL(message.blob);
+        audioNodes.set(message.id,audio);
+      }
+      const existing = audio.closest('article');
+      if (existing) {
+        existing.querySelector('footer').remove();
+        existing.onclick = null;
+      }
+      if (!existing) article.append(audio);
+      else article = existing;
+    } else {
+      const text = document.createElement('p');
+      text.textContent = message.content;
+      article.append(text);
+      const result = results.get(message.id);
+      if (result && !selecting) article.append(analysisBadge(message,result));
+    }
     const time = document.createElement('time');
     time.dateTime = message.created_at;
     time.textContent = timeFormat.format(date);
     const meta = document.createElement('footer');
+    decorate(meta,message,keyring,count,selecting,emit,showError);
     meta.append(time);
     if (own && selecting) {
       const box = document.createElement('input');
@@ -220,11 +307,19 @@ function renderMessages(scrollMode) {
       button.onclick = () => confirmDeletion(selected, [message.id]);
       meta.append(button);
     }
-    article.append(text, meta);
+    article.append(meta);
     nodes.set(message.id, article);
-    fragment.append(article);
+    rows.push(article);
   }
-  messagesNode.replaceChildren(fragment);
+  // Keep audio elements mounted during incoming messages and receipt updates.
+  for (const child of [...messagesNode.children]) {
+    if (nodes.get(child.dataset.id) !== child) child.remove();
+  }
+  rows.forEach((row,index)=>{
+    const current = messagesNode.children[index];
+    if (row !== current) messagesNode.insertBefore(row,current || null);
+  });
+  scheduleRead();
   updateSelection();
   if (follow) scroller.scrollTop = scroller.scrollHeight;
   else if (anchor && nodes.has(anchor.dataset.id)) scroller.scrollTop += nodes.get(anchor.dataset.id).getBoundingClientRect().top - offset;
@@ -322,14 +417,14 @@ async function loadHistory({ before = null, reconnect = false } = {}) {
       page = await api(`/conversations/${conversationId}/messages${cursor ? `?before=${cursor}` : ''}`);
       if (token !== generation) return;
       for (const message of page.messages) stale.delete(message.id);
-      batch.push(...page.messages.filter(message => !rendered.has(message.id)));
+      batch.push(...page.messages);
       cursor = page.nextBefore;
     } while (oldest && cursor && BigInt(cursor) > BigInt(oldest));
 
     const decoded = await Promise.all(batch.map(message => decode(message, ring, readiness)));
     if (token !== generation) return;
-    for (const message of decoded) if (!removed.has(message.id)) rendered.set(message.id, message);
-    for (const id of stale) rendered.delete(id);
+    for (const message of decoded) merge(message);
+    for (const id of stale) dispose(id);
     nextBefore = cursor;
     historyLoaded = true;
     setChatState(rendered.size ? '' : 'Henüz mesaj yok. İlk mesajı yazın.');
@@ -353,7 +448,7 @@ async function joinSelected(reconnect = false) {
     await emit('join', { conversationId: selected.id });
     if (token !== generation) return;
     await loadHistory({ reconnect });
-    if (token === generation) joined = true;
+    if (token === generation) { joined = true; scheduleRead(); }
   } catch {
     if (token === generation) setChatState('Sohbet yüklenemedi. Sohbeti yeniden seçin.');
   } finally {
@@ -387,7 +482,7 @@ function selectChat(chat) {
   picked.clear();
   pending = nextBefore = null;
   messageBox.value = '';
-  rendered.clear();
+  resetMessages();
   removed.clear();
   deleteDialog.close('cancel');
   writers.clear();
@@ -398,6 +493,52 @@ function selectChat(chat) {
   renderMessages();
   updateComposer();
   if (selected && socket?.connected) void joinSelected();
+}
+
+const keyState = document.querySelector('#key-state');
+const keySummary = document.querySelector('#key-summary');
+const memberPrints = document.querySelector('#member-prints');
+let checkedRoute, checkVersion = 0;
+
+async function checkPageKeys(force = false) {
+  const route = workspaceRoute, ring = keyring;
+  if (!force && checkedRoute === route) return;
+  const version = ++checkVersion;
+  checkedRoute = null;
+  keyState.hidden = verifyKeys.hidden = memberPrints.hidden = true;
+  memberPrints.open = false;
+  memberPrints.querySelector('pre').textContent = keySummary.textContent = '';
+  if (!ring || !route?.id || !chats.some(chat=>chat.id===route.id)) return;
+  checkedRoute = route;
+  const current = () => version === checkVersion && route === workspaceRoute && ring === keyring;
+  const security = route.name === 'security';
+  const label = security ? keySummary : keyState;
+  keyState.hidden = route.name !== 'chats';
+  keyState.href = '#security/'+route.id;
+  label.dataset.warning = 'false';
+  label.textContent = 'Anahtarlar kontrol ediliyor…';
+  try {
+    await keyReady;
+    if (!current()) return;
+    if (!ready) throw new Error('Hesap anahtarına bu tarayıcıdan erişilemiyor.');
+    const keys = await ring.recipients(route.id);
+    if (!current()) return;
+    label.textContent = security ? 'Anahtarlar hazır. Onay gerekmiyor.' : 'Uçtan uca şifreli';
+    label.title = label.textContent;
+    if (security) {
+      const prints = await Promise.all(keys.map(async k => k.username+' (v'+k.key_version+')\n'+await fingerprint(k.public_key)));
+      if (!current()) return;
+      memberPrints.querySelector('pre').textContent = prints.join('\n\n');
+      memberPrints.hidden = false;
+    }
+  } catch (err) {
+    if (!current()) return;
+    const changed = err.code === 'KEY_CHANGED';
+    label.dataset.warning = 'true';
+    label.title = err.message;
+    label.textContent = security ? err.message : changed ? 'Üye anahtarı değişti' : 'Anahtarlar hazır değil';
+    verifyKeys.hidden = !security || !changed;
+  }
 }
 
 function updateSecurity(route, chat) {
@@ -453,6 +594,7 @@ function syncRoute() {
     securityStatus.textContent = fingerprintOutput.textContent = '';
     fingerprintOutput.hidden = true;
   }
+  void checkPageKeys();
   if (id && !chat && requestedRoute !== route) {
     requestedRoute = route;
     void loadChats().catch(() => {});
@@ -460,6 +602,9 @@ function syncRoute() {
 }
 
 window.addEventListener('workspace-route', () => {
+  closeActions();
+  document.querySelector('#analysis-info').close();
+  scheduleRead();
   if (selecting && workspaceRoute?.name !== 'chats') setSelecting(false);
   syncRoute();
 });
@@ -467,6 +612,10 @@ window.addEventListener('workspace-route', () => {
 window.addEventListener('account-change', event => {
   const ring = event.detail ? new Keyring(event.detail.id, api) : null;
   keyring = ring;
+  checkedRoute = null;
+  checkVersion++;
+  keyState.hidden = memberPrints.hidden = verifyKeys.hidden = true;
+  keySummary.textContent = memberPrints.querySelector('pre').textContent = '';
   loadPreferences(ring?.userId);
   ready = false;
   keyReady = ring ? ring.initialize().then(() => {
@@ -483,7 +632,7 @@ window.addEventListener('account-change', event => {
   picked.clear();
   updateSelection();
   joined = loading = historyLoaded = false;
-  rendered.clear();
+  resetMessages();
   removed.clear();
   deleteDialog.close('cancel');
   messagesNode.replaceChildren();
@@ -513,6 +662,7 @@ window.addEventListener('account-change', event => {
   connectionStatus.textContent = 'Anlık bağlantı kuruluyor…';
   connection.on('connect', () => {
     connectionStatus.textContent = 'Anlık bağlantı açık.';
+    checkedRoute = null;
     void loadChats().catch(() => {});
     if (selected) void joinSelected(historyLoaded && rendered.size > 0);
   });
@@ -542,15 +692,33 @@ window.addEventListener('account-change', event => {
     if (selected?.id === conversationId) {
       for (const messageId of messageIds) {
         removed.add(messageId);
-        rendered.delete(messageId);
+        dispose(messageId);
       }
       renderMessages('anchor');
       if (!rendered.size) setChatState(nextBefore ? '' : 'Henüz mesaj yok. İlk mesajı yazın.');
     }
     void loadChats().catch(() => {});
   }
+  connection.on('messageState', state => {
+    if (connection !== socket || selected?.id !== state.conversation_id || removed.has(state.id)) return;
+    const m = rendered.get(state.id);
+    if (states.get(state.id)?.state_version >= state.state_version || m?.state_version >= state.state_version) return;
+    states.set(state.id,state);
+    if (!m || m.revision !== state.revision) return;
+    Object.assign(m,state);
+    const row = messagesNode.querySelector('[data-id="'+state.id+'"]');
+    if (row && !selecting) {
+      const footer = row.querySelector('footer');
+      const time = footer.querySelector('time'), remove = footer.querySelector('.delete-message');
+      footer.replaceChildren();
+      decorate(footer,m,ring,selected.members.split(', ').length,false,emit,showError);
+      footer.append(time);
+      if (remove) footer.append(remove);
+    }
+  });
   connection.on('message', message => {
     void receive(message);
+    if (message.revision) return;
     const chat = chats.find(chat => chat.id === message.conversation_id);
     if (chat && (!chat.last_message_at || new Date(message.created_at) > new Date(chat.last_message_at))) {
       chat.last_message_at = message.created_at;
@@ -566,6 +734,10 @@ window.addEventListener('account-change', event => {
   });
 });
 
+window.addEventListener('pageshow',event=>{ if (event.persisted) void checkPageKeys(true); });
+document.addEventListener('visibilitychange',()=>{
+  if (!document.hidden && keyring && workspaceRoute?.id) void checkPageKeys(true);
+});
 search.oninput = renderChats;
 chatRefresh.onclick = () => {
   if (socket && !socket.connected) socket.connect();
@@ -625,7 +797,10 @@ messageForm.onsubmit = async event => {
       pending = null;
     }
   } catch (err) {
-    if (token === generation) showError(err.message);
+    if (token === generation) {
+      if (err.code === 'KEY_CHANGED') void checkPageKeys(true);
+      showError(err.message);
+    }
   } finally {
     sending = false;
     messageBox.readOnly = false;
@@ -669,6 +844,7 @@ verifyKeys.onclick = () => {
   if (!chat) return;
   return runSecurity(async ring => {
     await ring.recipients(chat.id, true);
+    if (ring === keyring) void checkPageKeys(true);
     return 'Üye anahtarları bu tarayıcıda onaylandı.';
   });
 };
@@ -684,7 +860,7 @@ resetKey.onclick = () => runSecurity(async (ring, isActive) => {
   if (isActive()) fingerprintOutput.hidden = true;
   await ring.initialize(true);
   await ring.initialize();
-  if (keyring === ring) { ready = true; pending = null; updateComposer(); }
+  if (keyring === ring) { ready = true; pending = null; updateComposer(); void checkPageKeys(true); }
   return 'Güncel anahtar bu tarayıcıda hazır.';
 });
 

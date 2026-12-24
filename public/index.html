@@ -85,7 +85,7 @@
       <header class="conversation-header">
         <button id="back-to-chats" class="icon-button" type="button" aria-label="Sohbet listesine dön"><svg><use href="#i-back"/></svg></button>
         <span id="chat-avatar" class="avatar" hidden></span>
-        <div class="conversation-heading"><h2 id="chat-title">Naber</h2><p id="typing" role="status" hidden></p></div>
+        <div class="conversation-heading"><h2 id="chat-title">Naber</h2><p id="typing" role="status" hidden></p><a id="key-state" hidden></a></div>
         <button id="select-messages" class="secondary" type="button" hidden>Mesaj seç</button>
         <a id="show-writing" class="icon-button" aria-label="Yazar analizi" title="Yazar analizi" hidden><svg><use href="#i-analysis"/></svg></a>
       </header>
@@ -106,7 +106,7 @@
           <button type="button" class="secondary" id="select-all">Tümünü seç</button>
           <button type="button" id="delete-selected" disabled><svg aria-hidden="true"><use href="#i-trash"/></svg> Sil</button>
         </div>
-        <form id="message-form"><textarea id="message" aria-label="Mesaj" placeholder="Bir mesaj yazın" rows="2" maxlength="1000" required disabled></textarea><button id="send" disabled aria-label="Gönder" title="Gönder"><svg><use href="#i-send"/></svg></button></form>
+        <form id="message-form"><textarea id="message" aria-label="Mesaj" placeholder="Bir mesaj yazın" rows="2" maxlength="1000" required disabled></textarea><button type="button" id="mic" disabled title="Sesli mesaj kaydet" aria-label="Sesli mesaj kaydet"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M9 22h6"/></svg></button><button id="send" disabled aria-label="Gönder" title="Gönder"><svg><use href="#i-send"/></svg></button></form>
       </div>
     </section>
     <section id="new-chat-screen" class="tool-screen" aria-labelledby="users-title" hidden>
@@ -170,10 +170,13 @@
         </div>
         <div class="tool-card">
           <h3>Üye anahtarları</h3>
+          <p class="muted">Sohbet açıldığında anahtarlar otomatik kaydedilir ve kontrol edilir. Yalnızca başka bir üyenin kayıtlı anahtarı değişirse onay gerekir.</p>
           <label for="security-chat">Sohbet</label>
           <select id="security-chat"></select>
           <p id="security-conversation" class="muted"></p>
-          <button id="verify-keys" type="button" class="secondary" disabled>Üye anahtarlarını doğrula</button>
+          <p id="key-summary" class="muted" role="status"></p>
+          <details id="member-prints" hidden><summary>Parmak izlerini göster</summary><pre class="fingerprint"></pre></details>
+          <button id="verify-keys" type="button" class="secondary" hidden disabled>Yeni anahtarları doğrula</button>
         </div>
         <div class="tool-card">
           <h3>Anahtar yenileme</h3>
@@ -186,7 +189,14 @@
     <section id="writing-screen" class="tool-screen" aria-labelledby="writing-title" hidden>
       <div class="tool-heading"><div><h2 id="writing-title">Yazar analizi</h2><p id="writing-conversation" class="muted"></p></div><a id="writing-back" href="#chats">Sohbete dön</a></div>
       <div class="tool-content">
-        <p class="muted">Sonuç yazım benzerliğini değerlendirir. Kimliği kesin olarak kanıtlamaz.</p>
+        <section class="tool-card" aria-labelledby="auto-title">
+          <h3 id="auto-title">Otomatik yazım analizi</h3>
+          <p class="muted">Her kişinin ilk 5 mesajı ve en az 20 kelimesiyle tarayıcıda ayrı bir model eğitilir. Sonraki mesajlar önceki yazım tarzıyla karşılaştırılır. Sonuç kimliği kanıtlamaz.</p>
+          <div id="author-progress"></div>
+          <p class="muted">Yalnızca yüklenen ve şifresi açılan metinler kullanılır. Daha eski mesajları yüklediğinde sonuçlar güncellenir.</p>
+        </section>
+        <details id="manual-writing">
+          <summary>Elle karşılaştırma (isteğe bağlı)</summary>
         <div id="writing-controls" class="tool-card" hidden>
           <p id="writing-profile" class="muted" role="status"></p>
           <label for="writing-mode">İşlem</label>
@@ -196,12 +206,40 @@
           <button id="writing-action" type="button">Seçimi analiz et</button>
           <p id="writing-status" class="screen-status" role="status"></p>
         </div>
+        <div id="writing-messages" class="writing-messages"></div>
+        </details>
         <p id="writing-history-state" class="muted" role="status"></p>
         <button id="writing-older" class="secondary" type="button" hidden>Önceki mesajlar</button>
-        <div id="writing-messages" class="writing-messages"></div>
       </div>
     </section>
   </main>
+  <dialog id="analysis-info" class="action-dialog" aria-labelledby="analysis-heading">
+    <form method="dialog">
+      <h2 id="analysis-heading">Yazar analizi</h2>
+      <p id="analysis-result"></p>
+      <p id="analysis-detail"></p>
+      <p class="muted">Bu cihazdaki sinir ağı yalnızca yazım tarzını karşılaştırır. Sonuç kimliği kanıtlamaz.</p>
+      <div><button>Tamam</button></div>
+    </form>
+  </dialog>
+  <dialog id="reactions" class="action-dialog" aria-label="Emoji tepkisi"></dialog>
+  <dialog id="editor" class="action-dialog" aria-labelledby="edit-title">
+    <form><h2 id="edit-title">Mesajı düzenle</h2>
+      <textarea aria-label="Yeni metin" maxlength="1000" required rows="4"></textarea>
+      <p role="alert"></p>
+      <div><button type="button" class="cancel">Vazgeç</button><button>Kaydet</button></div>
+    </form>
+  </dialog>
+  <dialog id="recording" class="action-dialog" aria-labelledby="voice-title">
+    <h2 id="voice-title">Sesli mesaj</h2>
+    <p role="status"></p>
+    <label for="mic-input">Mikrofon</label>
+    <select id="mic-input" disabled><option value="">Varsayılan mikrofon</option></select>
+    <meter id="mic-level" aria-label="Mikrofon seviyesi" min="0" max="100" value="0" hidden></meter>
+    <audio controls hidden></audio>
+    <button id="retry-recording" type="button" hidden>Yeniden kaydet</button>
+    <div><button type="button" class="cancel">Vazgeç</button><button id="stop-recording">Durdur</button><button id="send-recording">Gönder</button></div>
+  </dialog>
   <dialog id="delete-dialog" aria-labelledby="delete-title">
     <form method="dialog">
       <h2 id="delete-title">Mesaj silinsin mi?</h2>

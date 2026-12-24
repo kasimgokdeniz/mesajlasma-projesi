@@ -1,6 +1,8 @@
 import { encryptProfile, decryptProfile } from './crypto.js';
 import { hasEnoughText, MAX_SAMPLES, MIN_WORDS, verifyAuthor } from './writing-style.js';
 
+const manual = document.querySelector('#manual-writing');
+manual.ontoggle = () => refreshManual();
 const controls = document.querySelector('#writing-controls');
 const mode = document.querySelector('#writing-mode');
 const button = document.querySelector('#writing-action');
@@ -40,11 +42,17 @@ function resetSelection() {
 
 export function setWritingContext(value) {
   context = value;
-  controls.hidden = !context;
+  manual.open = false;
+  refreshManual();
+}
+
+function refreshManual() {
+  profileRevision++;
+  controls.hidden = !context || !manual.open;
   mode.value = 'analysis';
   profileStatus.textContent = '';
   resetSelection();
-  if (!context) return;
+  if (!context || !manual.open) return;
   const active = context;
   const revision = profileRevision;
   profileStatus.textContent = 'Profil durumu yükleniyor…';
@@ -62,14 +70,14 @@ function showProfile(profile) {
 }
 
 export function renderWritingMessages() {
-  if (!context) {
+  if (!context || !manual.open) {
     messageList.replaceChildren();
     return;
   }
   for (const id of selection) if (!context.messages.has(id)) selection.delete(id);
   reportSelection();
   const save = mode.value === 'profile';
-  const all = [...context.messages.values()].filter(message => message.encrypted_content && (!save || message.sender_id === context.ring.userId));
+  const all = [...context.messages.values()].filter(message => !message.voice && message.encrypted_content && (!save || message.sender_id === context.ring.userId));
   const ordered = all.sort((a, b) => BigInt(a.id) < BigInt(b.id) ? -1 : 1);
   const focused = document.activeElement?.dataset.messageId;
   messageList.replaceChildren(...ordered.map(message => {
