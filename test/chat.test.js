@@ -6,7 +6,7 @@ import { io as client } from 'socket.io-client';
 import { createPool } from '../server/db.js';
 import { migrate } from '../server/migrate.js';
 import { createChatServer } from '../server/realtime.js';
-import { identity, encryptMessage, decryptMessage, encryptProfile, decryptProfile } from '../public/crypto.js';
+import { identity, encryptVoice, decryptVoice, encryptMessage, decryptMessage, encryptProfile, decryptProfile } from '../public/crypto.js';
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 test('Gerçek PostgreSQL ve Socket.IO sohbet kabul kontrolleri', {timeout:40000}, async t=>{
  const pool=createPool({test:true});const users=[],sockets=[],conversations=[];
@@ -100,6 +100,37 @@ test('Gerçek PostgreSQL ve Socket.IO sohbet kabul kontrolleri', {timeout:40000}
   await assert.rejects(decryptMessage(delivered,users[1].id,[]),/anahtar/);
   await assert.rejects(decryptMessage({...delivered,client_id:randomUUID()},users[1].id,[users[1].local]),/doğrulanamadı/);
   assert.equal((await emit(a,'message',{...payload,clientId:'bad'})).ok,false);
+ });
+ await t.test('Tepki, sürüme bağlı okundu bilgisi, düzenleme ve şifreli ses',async()=>{
+  const conversationId=privateId;
+  const {keys}=await(await request('/conversations/'+privateId+'/keys',undefined,users[0].cookie)).json();
+  const original=await encrypted(privateId,'ilk');
+  const {message}=await emit(a,'message',original);
+  const target={conversationId,messageId:message.id,revision:0};
+  assert.equal((await emit(c,'reaction',{...target,emoji:'👍'})).ok,false);
+  assert.equal((await emit(b,'reaction',{...target,emoji:'bad'})).ok,false);
+  const reaction=await emit(b,'reaction',{...target,emoji:'👍'});
+  assert.equal(reaction.ok,true,reaction.error);
+  assert.equal(reaction.message.reactions[users[1].id],'👍');
+  assert.deepEqual((await emit(b,'reaction',{...target,emoji:null})).message.reactions,{});
+  assert.deepEqual((await emit(b,'read',target)).message.readers,[users[1].id]);
+  const packet=await encryptMessage('yeni',conversationId,users[0].id,original.clientId,keys);
+  assert.equal((await emit(b,'editMessage',{...target,packet})).ok,false);
+  const edit=await emit(a,'editMessage',{...target,packet});
+  assert.equal(edit.ok,true,edit.error);
+  assert.deepEqual(edit.message.readers,[]);
+  assert.equal(await decryptMessage(edit.message,users[1].id,[users[1].local]),'yeni');
+  assert.equal((await emit(b,'read',target)).message,undefined);
+  assert.equal((await emit(a,'editMessage',{...target,packet})).ok,false);
+  const bytes=randomBytes(120000),clientId=randomUUID();
+  const voice=await encryptVoice(new Blob([bytes],{type:'audio/webm'}),conversationId,users[0].id,clientId,keys);
+  const result=await emit(a,'message',{conversationId,clientId,packet:voice,voice:true});
+  assert.equal(result.ok,true,result.error);
+  const page=await(await request('/conversations/'+privateId+'/messages',undefined,users[1].cookie)).json();
+  const audio=await decryptVoice(page.messages.at(-1),users[1].id,[users[1].local]);
+  assert.deepEqual(Buffer.from(await audio.arrayBuffer()),bytes);
+  assert.equal((await emit(a,'editMessage',{...target,messageId:result.message.id,packet})).ok,false);
+  await emit(a,'deleteMessages',{conversationId,messageIds:[message.id,result.message.id]});
  });
  await t.test('Eksik üye anahtarı, yanlış zarf, değiştirilmiş paket ve eski açık metin kayıtları',async()=>{
   const response=await request('/conversations',{kind:'private',userId:users[3].id},users[0].cookie);const conversationId=(await response.json()).id;conversations.push(conversationId);

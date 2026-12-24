@@ -1,10 +1,10 @@
 import { createServer } from 'node:http';
 import { Server } from 'socket.io';
 import { createApp } from './app.js';
-import { id, member, saveMessage, ChatError } from './chat.js';
+import { id, member, changeMessage, saveMessage, ChatError } from './chat.js';
 export function createChatServer(options) {
  const app = createApp(options), server = createServer(app);
- const io = new Server(server, { maxHttpBufferSize: 65536, allowRequest: (req,done) => { const origin=req.headers.origin; done(null,!origin || origin === `${req.socket.encrypted || (process.env.NODE_ENV === 'production' && req.headers['x-forwarded-proto'] === 'https') ? 'https' : 'http'}://${req.headers.host}`); } });
+ const io = new Server(server, { maxHttpBufferSize: 786432, allowRequest: (req,done) => { const origin=req.headers.origin; done(null,!origin || origin === `${req.socket.encrypted || (process.env.NODE_ENV === 'production' && req.headers['x-forwarded-proto'] === 'https') ? 'https' : 'http'}://${req.headers.host}`); } });
  io.engine.use(app.locals.sessionMiddleware);
  const authenticate = async socket => {
   await new Promise((resolve,reject) => socket.request.session.reload(e => e ? reject(new ChatError('Oturum geçersiz.',401)) : resolve()));
@@ -17,7 +17,12 @@ export function createChatServer(options) {
   await Promise.all(recipients.filter(s=>s.id!==except).map(async recipient=>{
    try {
     const userId = await authenticate(recipient);
-    await member(options.pool, room.slice(5), userId);
+    if (event === 'message' || event === 'messageState') {
+      const visible = await options.pool.query(
+        'SELECT 1 FROM conversation_members WHERE conversation_id=$1 AND user_id=$2 AND cleared_through<$3',
+        [room.slice(5),userId,data.id]);
+      if (!visible.rowCount) return;
+    } else await member(options.pool, room.slice(5), userId);
     recipient.emit(event,data);
    } catch { recipient.disconnect(true); }
   }));
@@ -53,6 +58,13 @@ export function createChatServer(options) {
     await broadcast(`chat:${message.conversation_id}`,'message',message);
     return {message};
   });
+  for (const event of ['reaction','read','editMessage']) {
+    run(event, async (body,userId) => {
+      const message = await changeMessage(options.pool,userId,event,body);
+      if (message) await broadcast('chat:'+message.conversation_id, event === 'editMessage' ? 'message' : 'messageState', message);
+      return {message};
+    });
+  }
   run('clearConversation', async (body, userId) => {
     const conversationId = id(body?.conversationId);
     const result = await options.pool.query(`

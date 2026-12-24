@@ -21,7 +21,7 @@ export async function createConversation(pool, userId, body) {
 }
 export async function history(pool, userId, conversationId, before) {
   await member(pool, conversationId, userId); if (before !== undefined) id(before);
-  const rows = (await pool.query(`SELECT m.id,m.conversation_id,m.sender_id,u.username,m.content,m.encrypted_content,m.created_at,m.client_id
+  const rows = (await pool.query(`SELECT m.id,m.conversation_id,m.sender_id,u.username,m.content,m.encrypted_content,m.created_at,m.client_id,m.voice,m.edited_at,m.revision,m.reactions,m.readers,m.state_version
     FROM messages m JOIN users u ON u.id=m.sender_id
     JOIN conversation_members cm ON cm.conversation_id=m.conversation_id AND cm.user_id=$3
     WHERE m.conversation_id=$1 AND m.id>cm.cleared_through AND ($2::bigint IS NULL OR m.id<$2)
@@ -29,18 +29,19 @@ export async function history(pool, userId, conversationId, before) {
   const hasMore = rows.length > 50; const messages = rows.slice(0,50).reverse(); return { messages, nextBefore: hasMore ? messages[0].id : null };
 }
 export async function saveMessage(pool, userId, body) {
-  if (!body || Object.keys(body).sort().join(',')!=='clientId,conversationId,packet' || typeof body.clientId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.clientId)) throw new ChatError('Yalnızca şifreli mesaj ve geçerli gönderim kimliği kabul edilir.');
+  if (!body || Object.keys(body).sort().join(',')!==(body.voice===true?'clientId,conversationId,packet,voice':'clientId,conversationId,packet') || typeof body.clientId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.clientId)) throw new ChatError('Yalnızca şifreli mesaj ve geçerli gönderim kimliği kabul edilir.');
   await member(pool,body.conversationId,userId);
   const packet=body.packet;
-  validatePacket(packet,4016);
-  if (Buffer.byteLength(JSON.stringify(body))>65536) throw new ChatError('Şifreli mesaj paketi çok büyük.');
+  const voice = body.voice === true;
+  validatePacket(packet,voice ? 524304 : 4016);
+  if (Buffer.byteLength(JSON.stringify(body))>(voice ? 750000 : 65536)) throw new ChatError('Şifreli mesaj paketi çok büyük.');
   // An exact retry remains valid after key rotation, but never alters its packet.
   const existing=(await pool.query('SELECT m.*,u.username FROM messages m JOIN users u ON u.id=m.sender_id WHERE sender_id=$1 AND client_id=$2',[userId,body.clientId])).rows[0];
   const same=p=>JSON.stringify(canonical(p))===JSON.stringify(canonical(packet));
-  if(existing){if(existing.conversation_id!==body.conversationId || !same(existing.encrypted_content)) throw new ChatError('Gönderim kimliği başka mesajda kullanılmış.'); return publicMessage(existing);}
+  if(existing){if(existing.voice!==voice || existing.conversation_id!==body.conversationId || !same(existing.encrypted_content)) throw new ChatError('Gönderim kimliği başka mesajda kullanılmış.'); return publicMessage(existing);}
   await validateRecipients(pool,userId,body.conversationId,packet);
-  const result = await pool.query(`INSERT INTO messages(conversation_id,sender_id,encrypted_content,key_version,client_id) VALUES ($1,$2,$3,1,$4) ON CONFLICT(sender_id,client_id) DO UPDATE SET client_id=messages.client_id RETURNING id,conversation_id,sender_id,encrypted_content,created_at,client_id`, [body.conversationId,userId,packet,body.clientId]);
-  const message = result.rows[0]; if (message.conversation_id !== body.conversationId || !same(message.encrypted_content)) throw new ChatError('Gönderim kimliği başka mesajda kullanılmış.');
+  const result = await pool.query(`INSERT INTO messages(conversation_id,sender_id,encrypted_content,key_version,client_id,voice) VALUES ($1,$2,$3,1,$4,$5) ON CONFLICT(sender_id,client_id) DO UPDATE SET client_id=messages.client_id RETURNING id,conversation_id,sender_id,encrypted_content,created_at,client_id,voice,revision,edited_at,reactions,readers,state_version`, [body.conversationId,userId,packet,body.clientId,voice]);
+  const message = result.rows[0]; if (message.voice !== voice || message.conversation_id !== body.conversationId || !same(message.encrypted_content)) throw new ChatError('Gönderim kimliği başka mesajda kullanılmış.');
   message.username = (await pool.query('SELECT username FROM users WHERE id=$1',[userId])).rows[0].username; return message;
 }
 function validatePacket(packet,maxCiphertext) {
@@ -55,7 +56,45 @@ async function validateRecipients(pool,userId,conversationId,packet) {
 }
 
 function canonical(value) { if(Array.isArray(value)) return value.map(canonical); if(value && typeof value==='object') return Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])])); return value; }
-function publicMessage(m) { return Object.fromEntries(['id','conversation_id','sender_id','encrypted_content','created_at','client_id','username'].map(k=>[k,m[k]])); }
+function publicMessage(m) { return Object.fromEntries(['id','conversation_id','sender_id','encrypted_content','created_at','client_id','username','voice','edited_at','revision','reactions','readers','state_version'].map(k=>[k,m[k]])); }
+export async function changeMessage(pool, userId, event, body) {
+  const params = [id(body?.conversationId), id(body.messageId), userId];
+  await member(pool, params[0], userId);
+  let change, condition = '';
+  if (event === 'reaction') {
+    if (![null,'👍','❤️','😂','😮','😢','🙏','🔥','👎'].includes(body.emoji)) throw new ChatError('Geçersiz tepki.');
+    change = 'reactions = reactions - $3::text';
+    if (body.emoji) {
+      params.push(body.emoji);
+      change = 'reactions = reactions || jsonb_build_object($3::text,$4::text)';
+    }
+  } else {
+    if (!Number.isSafeInteger(body.revision) || body.revision < 0) throw new ChatError('Geçersiz sürüm.');
+    params.push(body.revision);
+    condition = ' AND revision=$4';
+    if (event === 'read') {
+      change = 'readers = array_append(readers,$3::text)';
+      condition += ' AND sender_id<>$3::bigint AND NOT ($3::text=ANY(readers))';
+    } else {
+      validatePacket(body.packet,4016);
+      await validateRecipients(pool,userId,params[0],body.packet);
+      params.push(body.packet);
+      change = "encrypted_content=$5, edited_at=now(), revision=revision+1, readers='{}'";
+      condition += ' AND sender_id=$3::bigint AND NOT voice AND encrypted_content IS NOT NULL';
+    }
+  }
+  const edit = event === 'editMessage';
+  const result = await pool.query(`UPDATE messages m SET ${change}, state_version=state_version+1
+    WHERE conversation_id=$1 AND id=$2 AND EXISTS (
+      SELECT 1 FROM conversation_members cm WHERE cm.conversation_id=m.conversation_id
+        AND cm.user_id=$3::bigint AND m.id>cm.cleared_through
+    ) ${condition}
+    RETURNING id,conversation_id,reactions,readers,state_version,revision,edited_at
+    ${edit ? ',sender_id,created_at,client_id,encrypted_content,voice,(SELECT username FROM users WHERE id=m.sender_id) AS username' : ''}`,params);
+  if (!result.rowCount && event !== 'read') throw new ChatError('Mesaj değişmiş, silinmiş veya işlem izniniz yok.');
+  return result.rows[0];
+}
+
 export function chatRoutes(pool) {
  const router = Router(); router.use(requireAuth);
  const wrap = fn => async (req,res,next) => { try { await fn(req,res); } catch(e) { if (e instanceof ChatError) res.status(e.status).json({error:e.message}); else next(e); } };
