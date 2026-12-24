@@ -2,6 +2,25 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ConversationAnalysis } from '../public/author-model.js';
 
+import {evaluate,casual} from '../evaluation/style-cases.js';
+
+test('18 kurmaca üslup örneği ve bağlantıların dışlanması',()=>{
+  for (const row of evaluate(ConversationAnalysis)) assert.equal(row.actual,row.expected,row.candidate);
+});
+
+test('Tek sıra dışı mesaj yeni norm olmaz ve alıntılar sonucu değiştirmez',()=>{
+  const model=new ConversationAnalysis();
+  const history=casual.map((text,i)=>message(i+1,text));
+  const anomaly=message(9,'ACİL!!! HEMEN ARAYIN BENİ!!!');
+  const clean=message(10,'ben de birazdan eve geçerim');
+  const quote=message(11,'> TAMAM!!! NE???\nben de birazdan eve geçerim https://example.org');
+  const rows=model.update([...history,anomaly,clean,quote]);
+  assert.equal(rows.get('9').status,'different');
+  assert.equal(rows.get('10').status,'similar');
+  assert.equal(rows.get('11').status,'similar');
+  assert.equal(rows.get('11').length,rows.get('10').length);
+});
+
 const message = (id,content,sender_id='a')=>({
   id:String(id),content,sender_id,decrypted:true,encrypted_content:{}
 });

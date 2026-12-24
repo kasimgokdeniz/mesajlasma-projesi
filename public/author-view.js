@@ -66,13 +66,15 @@ export function analysisBadge(m,result) {
     info.currentResult = result;
     info.querySelector('#analysis-result').textContent = m.username+' · '+button.textContent;
     let detail;
-    if (result.status==='short') detail = 'Sözcük içermeyen mesajlar modele eklenmez.';
+    if (result.status==='short') detail = 'Bağlantılar, kullanıcı etiketleri ve > ile başlayan alıntılar çıkarıldığında değerlendirilecek sözcük kalmadı.';
     else if (waiting) detail = count+' mesaj ve '+words+' kelime toplandı. '+progress(count,words);
     else {
       detail = 'Bu sohbette aynı kişinin önceki '+result.count+' mesajından öğrenilen yazım tarzıyla karşılaştırıldı.';
+      detail += ' Bu mesajda '+result.length+' kelime değerlendirildi.';
       if (result.length<3) detail += ' Üç kelimeden kısa mesajlarda güvenilir bir karşılaştırma yapılamıyor.';
       else if (result.status==='similar') detail += ' Belirgin bir üslup farkı bulunmadı.';
-      else if (result.reasons.length) detail += ' En çok değişen özellikler arasında '+result.reasons.join(' ve ').toLocaleLowerCase('tr')+' var.';
+      else if (result.reasons.length) detail += ' Belirgin değişim görülen özellikler arasında '+result.reasons.join(' ve ').toLocaleLowerCase('tr')+' var.';
+      if (result.status==='uncertain' && result.length>=3) detail += ' Üslup farkı için yeterli sayıda bağımsız işaret yok veya sonuç karar eşiğine yakın.';
     }
     info.querySelector('#analysis-detail').textContent = detail;
     info.showModal();
