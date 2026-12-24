@@ -1,6 +1,24 @@
 # Teslim ve kabul testleri
 
-## Yazım tarzı yöntemi
+## Otomatik yazım analizi
+
+Her sohbette her gönderen için tarayıcıda ayrı bir otomatik kodlayıcı eğitilir. En az beş mesaj ve toplam 20 kelime biriktikten sonra sonraki metin değerlendirilir. Üç kelimeden kısa mesajlar için karar belirsizdir. Ses kayıtları, açılamayan paketler, eski açık kayıtlar ve temizleme sonrası sözcüğü kalmayan metinler karşılaştırılmaz.
+
+Model 18 özelliği beş gizli birimde temsil eder. Yeniden oluşturma hatası, önceki eğitim örneklerindeki hatanın üst çeyreğiyle karşılaştırılır. Temel eşik 0,23 ile üst çeyreğin 0,07 fazlasından büyük olanıdır. Farklı üslup kararı için hatanın bu eşiği 0,06'dan fazla aşması ve en az iki bağımsız özellik grubunda sapmanın 0,35'e ulaşması gerekir. Aynı noktalama alışkanlığı birden çok işaret sayılmaz. Diğer sınır durumları belirsiz kalır. Ölçülen değer bir kimlik olasılığı değildir.
+
+### 24 Aralık 2026 tarihli karşılaştırma
+
+`node evaluation/check.mjs` beklenen üslup etiketleriyle model sonuçlarını karşılaştırır. Metinler kurmacadır. İki küme farklı yazım örnekleri kullanır.
+
+| Küme | Beklentiyle eşleşen | Gözlem |
+|---|---:|---|
+| Geliştirme örnekleri, önceki sürüm c4d2319 | 15/18 | Soru cümlesinde yanlış fark uyarısı, bağlantı ve etiketlerde iki gereksiz değerlendirme |
+| Aynı geliştirme örnekleri, güncel model | 18/18 | Önceki üç hata giderildi. Bu küme geliştirmede kullanıldı |
+| Model değişikliğinden sonra eklenen kontrol örnekleri | 10/12 | İki benzer metinde belirsiz sonucu çıktı |
+
+Ek kontrolde “o zaman yarın görüşürüz 😊” ve “Belgelerin tümünü teslim aldınız mı?” örnekleri belirsiz kaldı. Sonuçlar gerçek yazarları ayırt etme başarısını ölçmez. Genelleme için izinli, gerçek, farklı konulardan ve yazarlardan ayrılmış bir sınama kümesi gerekir.
+
+## İsteğe bağlı elle karşılaştırma
 
 Tarayıcı, NFC ile normalleştirilmiş metindeki Unicode harf dizilerini kelime olarak sayar. Her küme en az 40 kelime ve 2–8 mesaj içermelidir. Birkaç kısa mesajda tek bir işaret veya selamlama oranları belirgin biçimde değiştirebildiği için iki mesaj ve 40 kelime alt sınırı kullanılır. Bu sınır bir pilot uygulama tercihidir. Üst sınır seçimi ve şifreli aktarım boyutunu sınırlı tutar. Örneklerin UTF-8 JSON boyutu en fazla 12.000 bayttır.
 
@@ -31,7 +49,7 @@ Bu örnekler yöntemin davranışını ve hata biçimlerini gösteren küçük s
 
 ## Gereksinim, kabul ölçütü ve test
 
-`npm.cmd run migrate:test` ve `npm.cmd test` ayrı PostgreSQL test veritabanında tamamlandı. Test koşumunda 19 test geçti, atlanan test olmadı. Tarayıcı testi başsız Chrome ile geçici profillerde çalıştı. Edge ve üç fiziksel bilgisayar kabulde ayrıca doğrulanmalıdır.
+`npm.cmd run migrate:test` ve `npm.cmd test` ayrı PostgreSQL test veritabanında tamamlandı. 24 Aralık 2026 koşumunda 28 test geçti. Başarısız veya atlanan test yoktu. Tarayıcı testi başsız Chrome ile geçici profillerde çalıştı. Edge ve üç fiziksel bilgisayar kabulde ayrıca doğrulanmalıdır.
 
 | Gereksinim | Kabul ölçütü | Test ve durum |
 | --- | --- | --- |
@@ -45,6 +63,10 @@ Bu örnekler yöntemin davranışını ve hata biçimlerini gösteren küçük s
 | Erişim ve paket denetimi | Oturum, üyelik, profil sahipliği, bozuk paket, yanlış zarf ve SQL girdisi denetlenir. | Geçti · `accounts.test.js`, `chat.test.js` |
 | Tarayıcıda güvenli gösterim | HTML görünümlü metin DOM öğesine dönüşmez. Anahtar kaybı, paket bozulması ve anahtar değişikliği görünür hata verir. | Geçti · `browser.test.js`, `chat.test.js` |
 | Yazar analizi | Sahip profili kaydeder ve değiştirir. Üye şifreli paketi açar. Örnekler yerine sonraki mesajlar değerlendirilir. | Geçti · `chat.test.js`, `browser.test.js`, `writing-style.test.js` |
+| Mesaj düzenleme ve silme | PATCH sürümü artırır, DELETE 204 döner. Yetkisiz ve eski sürümlü istekler reddedilir. Diğer ekran güncellenir. | Geçti · `chat.test.js`, `browser.test.js` |
+| Sesli mesaj | Sanal mikrofonla sessiz kayıt engellenir, yeniden kayıt ve iki tarafta ses sinyali doğrulanır. | Geçti · `browser.test.js` |
+| Tepki ve okundu | Tepki kaldırılabilir, düzenlenen sürüm tekrar okunmalıdır. | Geçti · `chat.test.js`, `browser.test.js` |
+| Otomatik model | Kişiler ayrılır, tek sıra dışı metin profili değiştirmez. Düzenleme ve silme sonrası model yeniden hesaplanır. | Geçti · `author-model.test.js` |
 
 ## Üç fiziksel bilgisayar
 
