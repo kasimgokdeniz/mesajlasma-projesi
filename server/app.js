@@ -30,7 +30,7 @@ export function createApp({ pool, secret = process.env.SESSION_SECRET } = {}) {
         if (req.get('sec-fetch-site') === 'cross-site' || (origin && origin !== `${req.protocol}://${req.get('host')}`)) {
           return res.status(403).json({ error: 'İstek kaynağı reddedildi.' });
         }
-        if (!req.is('application/json')) return res.status(415).json({ error: 'JSON içerik gerekli.' });
+        if (!(req.method === 'DELETE' && !req.headers['transfer-encoding'] && !Number(req.headers['content-length'])) && !req.is('application/json')) return res.status(415).json({ error: 'JSON içerik gerekli.' });
       }
       next();
     });

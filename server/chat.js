@@ -91,8 +91,39 @@ export async function changeMessage(pool, userId, event, body) {
     ) ${condition}
     RETURNING id,conversation_id,reactions,readers,state_version,revision,edited_at
     ${edit ? ',sender_id,created_at,client_id,encrypted_content,voice,(SELECT username FROM users WHERE id=m.sender_id) AS username' : ''}`,params);
-  if (!result.rowCount && event !== 'read') throw new ChatError('Mesaj değişmiş, silinmiş veya işlem izniniz yok.');
+  if (!result.rowCount && event !== 'read') {
+    if (edit) {
+      const target = await visibleMessage(pool,userId,params[0],params[1]);
+      if (target.sender_id !== userId) throw new ChatError('Yalnızca kendi mesajınızı düzenleyebilirsiniz.',403);
+      if (target.voice || !target.encrypted_content) throw new ChatError('Yalnızca şifreli metin düzenlenebilir.',400);
+      throw new ChatError('Mesaj değişmiş. Güncel metni açıp tekrar deneyin.',409);
+    }
+    throw new ChatError('Mesaj bulunamadı.',404);
+  }
   return result.rows[0];
+}
+
+async function visibleMessage(pool,userId,conversationId,messageId) {
+  const {rows} = await pool.query(`SELECT m.sender_id,m.voice,m.encrypted_content IS NOT NULL AS encrypted_content
+    FROM messages m JOIN conversation_members cm ON cm.conversation_id=m.conversation_id
+    WHERE m.conversation_id=$1 AND m.id=$2 AND cm.user_id=$3 AND m.id>cm.cleared_through`,
+    [conversationId,messageId,userId]);
+  if (!rows.length) throw new ChatError('Mesaj bulunamadı.',404);
+  return rows[0];
+}
+
+export async function deleteMessage(pool,userId,body) {
+  const conversationId = id(body?.conversationId), messageId = id(body?.messageId);
+  await member(pool,conversationId,userId);
+  const result = await pool.query(`DELETE FROM messages m
+    WHERE id=$1 AND conversation_id=$2 AND sender_id=$3
+    AND EXISTS (SELECT 1 FROM conversation_members cm WHERE cm.conversation_id=$2
+      AND cm.user_id=$3 AND m.id>cm.cleared_through)`,[messageId,conversationId,userId]);
+  if (!result.rowCount) {
+    await visibleMessage(pool,userId,conversationId,messageId);
+    throw new ChatError('Yalnızca kendi mesajınızı silebilirsiniz.',403);
+  }
+  return {conversationId,messageId};
 }
 
 export function chatRoutes(pool) {
@@ -115,6 +146,21 @@ export function chatRoutes(pool) {
  }));
  router.post('/conversations',wrap(async(req,res) => res.status(201).json(await createConversation(pool,req.session.userId,req.body))));
  router.get('/conversations/:id/messages',wrap(async(req,res) => res.json(await history(pool,req.session.userId,req.params.id,req.query.before))));
+ const messagePath = '/conversations/:id/messages/:messageId';
+ router.patch(messagePath,wrap(async(req,res)=>{
+   if (!req.body || Object.keys(req.body).sort().join(',')!=='packet,revision')
+     throw new ChatError('Şifreli paket ve mesaj sürümü gerekli.');
+   const {id:conversationId,messageId}=req.params;
+   const message=await changeMessage(pool,req.session.userId,'editMessage',{conversationId,messageId,...req.body});
+   await req.app.locals.broadcast?.('chat:'+conversationId,'message',message);
+   res.json({message});
+ }));
+ router.delete(messagePath,wrap(async(req,res)=>{
+   const {id:conversationId,messageId}=req.params;
+   const deleted=await deleteMessage(pool,req.session.userId,{conversationId,messageId});
+   await req.app.locals.broadcast?.('chat:'+conversationId,'messageDeleted',deleted);
+   res.status(204).end();
+ }));
  const profilePath = '/conversations/:id/writing-profiles/:ownerId';
  router.get(profilePath,wrap(async(req,res)=>{
    const {id:conversationId,ownerId}=req.params;

@@ -101,6 +101,38 @@ test('Gerçek PostgreSQL ve Socket.IO sohbet kabul kontrolleri', {timeout:40000}
   await assert.rejects(decryptMessage({...delivered,client_id:randomUUID()},users[1].id,[users[1].local]),/doğrulanamadı/);
   assert.equal((await emit(a,'message',{...payload,clientId:'bad'})).ok,false);
  });
+ await t.test('HTTP PATCH ve DELETE sahiplik, sürüm, oturum ve canlı bildirim',async()=>{
+  const original=await encrypted(privateId,'ilk metin');
+  const {message}=await emit(a,'message',original);
+  const path=base+'/api/conversations/'+privateId+'/messages/'+message.id;
+  const {keys}=await(await request('/conversations/'+privateId+'/keys',undefined,users[0].cookie)).json();
+  const packet=await encryptMessage('güncel',privateId,users[0].id,original.clientId,keys);
+  const call=(user,method,body,headers={})=>fetch(path,{method,
+    headers:{...(user?{cookie:user.cookie}:{}),...(body?{'Content-Type':'application/json'}:{}),...headers},
+    body:body && JSON.stringify(body)});
+  const patch={revision:0,packet};
+  for (const method of ['PATCH','DELETE']) {
+    const body=method==='PATCH'?patch:undefined;
+    for(const [user,status] of [[null,401],[users[1],403],[users[2],403]])
+      assert.equal((await call(user,method,body)).status,status);
+    assert.equal((await call(users[0],method,body,{origin:'https://other.example'})).status,403);
+  }
+  assert.equal((await call(users[0],'PATCH',{...patch,content:'açık'})).status,400);
+  assert.equal((await call(users[0],'PATCH',patch,{'Content-Type':'text/plain'})).status,415);
+  const update=once(b,'message',{signal:AbortSignal.timeout(5000)});
+  const response=await call(users[0],'PATCH',patch);
+  assert.equal(response.status,200);
+  const result=(await response.json()).message;
+  assert.equal(result.revision,1);
+  assert.equal((await update)[0].id,message.id);
+  assert.equal(await decryptMessage(result,users[1].id,[users[1].local]),'güncel');
+  assert.equal((await call(users[0],'PATCH',patch)).status,409);
+  const deleted=once(b,'messageDeleted',{signal:AbortSignal.timeout(5000)});
+  assert.equal((await call(users[0],'DELETE')).status,204);
+  assert.equal((await deleted)[0].messageId,message.id);
+  assert.equal((await call(users[0],'DELETE')).status,404);
+  assert.equal((await call(users[0],'PATCH',patch)).status,404);
+ });
  await t.test('Tepki, sürüme bağlı okundu bilgisi, düzenleme ve şifreli ses',async()=>{
   const conversationId=privateId;
   const {keys}=await(await request('/conversations/'+privateId+'/keys',undefined,users[0].cookie)).json();

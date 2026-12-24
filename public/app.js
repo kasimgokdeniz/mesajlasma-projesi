@@ -28,12 +28,14 @@ const privateStatus = document.querySelector('#private-status');
 const memberError = document.querySelector('#group-members-error');
 const routeNotice = document.querySelector('#route-notice');
 
-async function api(path, body) {
+async function api(path, body, method = body === undefined ? 'GET' : 'POST') {
   const user = currentUser;
   const response = await fetch(`/api${path}`, {
     cache: 'no-store', signal: AbortSignal.timeout(10000),
-    ...(body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+    method,
+    ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
   });
+  if (response.status === 204) return;
   const data = await response.json();
   if (!response.ok) {
     if (response.status === 401 && user && user === currentUser && !['/auth/login', '/auth/register'].includes(path)) {

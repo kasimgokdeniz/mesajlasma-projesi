@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { Server } from 'socket.io';
 import { createApp } from './app.js';
-import { id, member, changeMessage, saveMessage, ChatError } from './chat.js';
+import { id, member, deleteMessage, changeMessage, saveMessage, ChatError } from './chat.js';
 export function createChatServer(options) {
  const app = createApp(options), server = createServer(app);
  const io = new Server(server, { maxHttpBufferSize: 786432, allowRequest: (req,done) => { const origin=req.headers.origin; done(null,!origin || origin === `${req.socket.encrypted || (process.env.NODE_ENV === 'production' && req.headers['x-forwarded-proto'] === 'https') ? 'https' : 'http'}://${req.headers.host}`); } });
@@ -27,6 +27,7 @@ export function createChatServer(options) {
    } catch { recipient.disconnect(true); }
   }));
  };
+ app.locals.broadcast = broadcast;
  io.use(async(socket,next) => { try { socket.data.userId = await authenticate(socket); next(); } catch { next(new Error('Önce giriş yapın.')); } });
  io.on('connection',socket => {
   socket.join(`user:${socket.data.userId}`);
@@ -95,14 +96,7 @@ export function createChatServer(options) {
     return {};
   });
   run('deleteMessage', async (body, userId) => {
-    const conversationId = id(body?.conversationId);
-    const messageId = id(body?.messageId);
-    await member(options.pool, conversationId, userId);
-    const result = await options.pool.query(
-      'DELETE FROM messages WHERE id=$1 AND conversation_id=$2 AND sender_id=$3',
-      [messageId, conversationId, userId]
-    );
-    if (!result.rowCount) throw new ChatError('Mesaj bulunamadı veya size ait değil.');
+    const {conversationId,messageId} = await deleteMessage(options.pool,userId,body);
     await broadcast(`chat:${conversationId}`, 'messageDeleted', { conversationId, messageId });
     return {};
   });

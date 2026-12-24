@@ -96,7 +96,7 @@ function action(label, symbol, handler) {
   return button;
 }
 
-export function decorate(meta, m, ring, count, selecting, emit, report) {
+export function decorate(meta, m, ring, count, selecting, emit, report, api) {
   const own = ring.userId === m.sender_id;
   const target = {conversationId:m.conversation_id,messageId:m.id};
   const mine = m.reactions[ring.userId];
@@ -123,7 +123,7 @@ export function decorate(meta, m, ring, count, selecting, emit, report) {
       picker.showModal();
     }));
     if (own && m.decrypted && !m.voice && m.encrypted_content) {
-      meta.append(action('Mesajı düzenle','✎',()=>edit(m,ring,target,emit)));
+      meta.append(action('Mesajı düzenle','✎',()=>edit(m,ring,target,api)));
     }
   }
   if (m.edited_at) {
@@ -142,7 +142,7 @@ export function decorate(meta, m, ring, count, selecting, emit, report) {
   }
 }
 
-function edit(m, ring, target, emit) {
+function edit(m, ring, target, api) {
   const form = editor.querySelector('form');
   const input = form.querySelector('textarea');
   const error = form.querySelector('p');
@@ -160,7 +160,8 @@ function edit(m, ring, target, emit) {
       const recipients = await ring.recipients(m.conversation_id);
       const packet = await encryptMessage(input.value,m.conversation_id,ring.userId,m.client_id,recipients);
       if (!editor.open || form.onsubmit !== submit) return;
-      await emit('editMessage',{...target,revision:m.revision,packet});
+      await api('/conversations/'+target.conversationId+'/messages/'+target.messageId,
+        {revision:m.revision,packet},'PATCH');
       if (form.onsubmit === submit) editor.close();
     } catch (err) {
       if (form.onsubmit === submit) error.textContent = err.message;

@@ -113,7 +113,7 @@ deleteDialog.addEventListener('close', async () => {
       return;
     }
     if (conversationId !== selected?.id) return;
-    if (ids.length === 1) await emit('deleteMessage', {conversationId, messageId: ids[0]});
+    if (ids.length === 1) await api('/conversations/'+conversationId+'/messages/'+ids[0],undefined,'DELETE');
     else await emit('deleteMessages', {conversationId, messageIds: ids});
     if (conversationId === selected?.id && selecting) setSelecting(false);
   } catch (err) { if (keyring === target.ring) showError(err.message); }
@@ -284,7 +284,7 @@ function renderMessages(scrollMode) {
     time.dateTime = message.created_at;
     time.textContent = timeFormat.format(date);
     const meta = document.createElement('footer');
-    decorate(meta,message,keyring,count,selecting,emit,showError);
+    decorate(meta,message,keyring,count,selecting,emit,showError,api);
     meta.append(time);
     if (own && selecting) {
       const box = document.createElement('input');
@@ -711,7 +711,7 @@ window.addEventListener('account-change', event => {
       const footer = row.querySelector('footer');
       const time = footer.querySelector('time'), remove = footer.querySelector('.delete-message');
       footer.replaceChildren();
-      decorate(footer,m,ring,selected.members.split(', ').length,false,emit,showError);
+      decorate(footer,m,ring,selected.members.split(', ').length,false,emit,showError,api);
       footer.append(time);
       if (remove) footer.append(remove);
     }
