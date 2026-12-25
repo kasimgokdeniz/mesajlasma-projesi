@@ -1,53 +1,96 @@
-# Web Tabanlı Anlık Mesajlaşma Uygulaması
+# Naber
 
-Naber, uçtan uca şifreli özel ve grup sohbetlerini destekler. Metin, sesli mesaj, emoji tepkisi, düzenleme, silme ve okundu bilgisi sunar. Tarayıcı her gönderenin yazım tarzını otomatik olarak değerlendirir.
+[Canlı uygulamayı aç](https://naber-ra24.onrender.com) · [API](docs/API.md) · [Test sonuçları](docs/TESLIM.md) · [Sunum](docs/SUNUM.md) · [Gereksinim analizi](docs/Gereksinim-Analizi-Raporu.docx)
 
-[Canlı uygulama](https://naber-ra24.onrender.com) · [HTTP ve Socket.IO](API.md) · [Test sonuçları](TESLIM.md) · [Sunum ve savunma](SUNUM.md)
+Naber, tarayıcı üzerinden birebir ve grup sohbetleri yapabileceğiniz uçtan uca şifreli bir mesajlaşma uygulamasıdır.
 
-## Mimari ve yayın
+Bu projede, mesajlaşmanın yanında bir soruya odaklandım. **Bir kişinin yazım tarzındaki değişikliği sohbet sırasında fark etmek mümkün mü?** Naber, yeni mesajları aynı kişinin o sohbetteki önceki mesajlarıyla karşılaştırır. Bu işlem tarayıcıda gerçekleşir.
 
-- HTML, CSS ve JavaScript ile hazırlanan arayüzde şifreleme Web Crypto, yerel anahtar saklama IndexedDB üzerinden yapılır.
-- Node.js ve Express oturum, kayıt, geçmiş ve anahtar uçlarını sunar. Tek mesaj düzenlemesi PATCH, tekli silme DELETE kullanır. Yeni mesajlar, toplu silme ve anlık bildirimler Socket.IO üzerinden iletilir.
-- PostgreSQL üyelikleri, oturumları, şifreli mesajları ve alıcı anahtarlarını tutar. Mesaj sahibi kendi metnini düzenleyebilir ve kendi mesajlarını silebilir. Sohbeti temizleme sadece işlemi yapan hesabı etkiler.
-- Render üzerinde `main` dalı yayımlanır. Derleme `npm ci --omit=dev`, başlangıç `npm run migrate && npm start` komutunu kullanır. `DATABASE_URL` ve `SESSION_SECRET` ortamdan alınır. `/api/health` uygulamanın yanıt verdiğini gösterir.
+## Sohbette neler yapabilirsiniz?
 
-## Kurulum ve çalıştırma
+- Birebir konuşabilir veya 100 kişiye kadar grup kurabilirsiniz.
+- Metin ve sesli mesaj gönderebilir, mesajlara emojiyle tepki verebilirsiniz.
+- Kendi metinlerinizi düzenleyebilir, gönderdiğiniz mesajları tek tek veya topluca silebilirsiniz.
+- Karşı tarafın yazdığını ve mesajınızın okunduğunu görebilirsiniz.
+- Sohbet geçmişini yalnızca kendi hesabınız için temizleyebilirsiniz.
 
-Node.js 22.9+, PostgreSQL ve masaüstü Chrome veya Edge gerekir. PostgreSQL'de uygulama ve test için iki ayrı veritabanı önceden oluşturun. Bağlantı kullanıcısına ilgili veritabanında CONNECT ve hedef şemada USAGE/CREATE yetkisi verin. Yeni kurulumda `.env.example` dosyasını `.env` olarak kopyalayın ve `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`, `TEST_PGDATABASE` ve en az 32 karakterli rastgele bir `SESSION_SECRET` ayarlayın.
+## Yazım analizi nasıl çalışıyor?
+
+**Otomatik analiz** her sohbet ve her gönderen için ayrı çalışır. Örneğin bir arkadaşınızın sohbette yüklü 5 mesajı toplam 20 kelimeye ulaştığında, bir sonraki mesajının altında değerlendirmeyi görebilirsiniz. Ayrıntılar için göstergeye dokunun. Üç kelimeden kısa mesajlarda sonuç belirsiz kalır.
+
+Tarayıcı, yazım özelliklerini küçük bir sinir ağıyla öğrenir. Sohbeti değiştirdiğinizde model bellekten silinir ve sohbeti yeniden açtığınızda yüklenen mesajlardan tekrar oluşturulur. Bu yüzden eski mesajları yüklemek veya düzenlemek sonucu değiştirebilir.
+
+**Elle karşılaştırma** için **Yazar analizi → Elle karşılaştırma** bölümünü açın. Kendi mesajlarınızdan toplam en az 40 kelime içeren 2–8 örnek seçip profili kaydedin. Ardından tek bir kişinin bu örneklerden sonra gönderdiği 2–8 mesajı seçin. Uygulama sonucu **Uyum**, **Farklılık** veya **Yetersiz metin** olarak gösterir.
+
+> Yazım tarzı konuya ve konuşmanın akışına göre değişebilir. Analiz, mesajı kimin yazdığını kanıtlamaz. Gerçek kullanıcı verileriyle doğruluk ölçümü yapılmadı. Sonuçlar oturumu veya mesaj gönderimini etkilemez.
+
+## Yerel kurulum
+
+Node.js 22.9 veya üzeri, PostgreSQL ve masaüstü Chrome ya da Edge gerekir. Aşağıdaki komutları proje klasöründe PowerShell ile çalıştırın.
+
+### 1. Bağımlılıkları kurun
 
 ```powershell
 npm.cmd ci
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+```
+
+### 2. Veritabanını ve oturumu ayarlayın
+
+PostgreSQL'de uygulama için `mesajlasma`, testler için `mesajlasma_test` adlı iki ayrı veritabanı oluşturun. Uygulama kullanıcısına ilgili veritabanlarında `CONNECT`, hedef şemalarda `USAGE` ve `CREATE` yetkilerini verin.
+
+`.env` dosyasındaki `PGHOST`, `PGPORT`, `PGUSER` ve `PGPASSWORD` değerlerini kendi PostgreSQL ayarlarınıza göre düzenleyin. `PGDATABASE` ve `TEST_PGDATABASE` farklı veritabanlarını göstermelidir.
+
+`SESSION_SECRET` için en az 32 karakterlik rastgele bir değer kullanın. Aşağıdaki komutla bir değer üretip çıktıyı `.env` dosyasındaki `SESSION_SECRET=` satırına ekleyebilirsiniz.
+
+```powershell
+node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+```
+
+### 3. Uygulamayı başlatın
+
+```powershell
 npm.cmd run migrate
 npm.cmd start
 ```
 
-Varsayılan adres `http://127.0.0.1:3000`. Geliştirmede otomatik yeniden başlatma için `npm.cmd run dev` kullanın. Migration şemayı hazırlar ve mevcut kayıtları korur. Yazım profili ilk migration'da oluşturulan `writing_profiles` tablosunu kullanır. `/api/health` HTTP erişimini gösterir.
+Tarayıcıda [Naber’i açın](http://127.0.0.1:3000). Sunucunun yanıt verdiğini [sağlık kontrolünden](http://127.0.0.1:3000/api/health) doğrulayabilirsiniz. Geliştirme sırasında otomatik yeniden başlatma için `npm.cmd run dev` kullanın.
+
+### 4. İlk sohbeti deneyin
+
+Aynı bilgisayarda iki ayrı tarayıcı profili açın. Her profilde farklı bir hesap oluşturup giriş yapın. Böylece iki hesabın da açık anahtarı yayımlanır. Kullanıcı listesinden diğer hesabı seçip ilk mesajınızı gönderin. Grup kurmak için en az iki başka kullanıcı seçin.
+
+## Gizlilik ve anahtarlar
+
+**Tarayıcı verilerini silerseniz eski mesajlarınıza erişimi kaybedebilirsiniz.** Özel anahtarınız o tarayıcı profilinde, IndexedDB içinde saklanır. Çıkış yapmak anahtarı silmez. Parolanız anahtarı geri getiremez. Cihazlar arasında anahtar aktarımı ve yedekleme desteği yoktur.
+
+- Mesajlar ve elle kaydedilen profil örnekleri tarayıcıda AES-256-GCM ile şifrelenir. Şifreleme anahtarları her sohbet üyesi için RSA-OAEP ile ayrı ayrı korunur.
+- Otomatik analiz modeli tarayıcıda kalır. Elle kaydettiğiniz profili ise sohbet üyeleri açabilir.
+- Sunucu grup adını, üyeleri, göndereni, mesaj zamanını ve yazıyor bilgisini görebilir.
+- İlk bağlantıda açık anahtarlar otomatik kaydedilir. **Parmak izlerini göster** seçeneğiyle değerleri başka bir güvenilir kanaldan karşılaştırabilirsiniz. Bir üyenin anahtarı değişirse yeni anahtarı doğrulayana kadar mesaj gönderimi ve profil kaydı durur.
+
+İlk anahtar kaydı tek başına kimliği doğrulamaz. Uygulama ileri gizlilik, bağımsız gönderen imzası veya anahtar şeffaflığı sağlamaz. Farklı cihazlardan deneme yaparken tüm cihazların güvendiği aynı HTTPS adresini kullanın.
+
+## Testler
+
+`TEST_PGDATABASE` değerinin ayrı bir test veritabanını gösterdiğini kontrol ettikten sonra çalıştırın.
 
 ```powershell
 npm.cmd run migrate:test
 npm.cmd test
 ```
 
-Test bağlantısı için `TEST_PGDATABASE` zorunludur ve `PGDATABASE` değerinden farklı olmalıdır. Temizlik testin oluşturduğu hesap ve sohbet kimlikleriyle sınırlıdır. Tarayıcı testi geçici profiller kullanır. Chrome/Edge otomatik bulunamazsa `CHROME_PATH` ayarlayın. Projede ayrı lint veya build komutu yoktur.
+Tarayıcı testleri geçici profiller kullanır. Chrome veya Edge otomatik bulunamazsa `CHROME_PATH` değişkenine tarayıcının çalıştırılabilir dosya yolunu yazın.
 
-## Mesajlaşma ve yazar analizi
+## Proje yapısı
 
-1. Her üye bir kez kendi tarayıcısında giriş yaparak açık anahtarını yayımlar. Kullanıcı listesinden özel sohbet başlatın veya en az iki başka üye seçerek grup kurun. Grup en fazla 100 üye alır.
-2. Sohbet açıldığında tarayıcı ilk kez gördüğü anahtarları otomatik kaydeder (TOFU). İlk kayıt kişinin kimliğini kanıtlamaz. Güvenlik ekranında **Parmak izlerini göster** ile değerleri güvenilir başka bir kanaldan karşılaştırabilirsiniz. Başka bir üyenin kayıtlı anahtarı değişirse **Yeni anahtarları doğrula** ile onaylanana kadar gönderim ve profil kaydı durur.
-3. Her sohbet açıldığında otomatik analiz tarayıcıda başlar. Aynı kişinin yüklenmiş 5 metin mesajı ve toplam 20 kelimesi olduğunda sonraki mesajın altında değerlendirme görünür. Ayrıntılar için göstergeye dokunun. Üç kelimeden kısa mesajlar için sonuç belirsizdir. Ses, sözcüksüz mesajlar, eski açık metinler ve çözülemeyen kayıtlar eğitime katılmaz.
-4. İsteğe bağlı olarak **Yazar analizi → Elle karşılaştırma → Kendi bilinen örneklerimi seç** bölümünde kendi şifresi açılmış 2–8 mesajınızı seçin. Toplam en az 40 kelime gerekir. **Profili kaydet** seçimi o sohbetteki örnek kümesinin tamamı olarak kaydeder. Gerekirse **Önceki mesajlar** ile eski örnekleri yükleyin.
-5. **Sonraki iletileri değerlendir** bölümünde tek bir gönderenin örnek kümesindeki son mesajdan daha sonra gönderdiği 2–8 mesajı seçin. Sonuç **Uyum**, **Farklılık** veya **Yetersiz metin** olabilir. Örnek yoksa veya gerekli yerel anahtar eksikse durum ekranda gösterilir.
+| Klasör | İçerik |
+| --- | --- |
+| [public/](public/) | HTML, CSS ve JavaScript arayüzü, Web Crypto işlemleri ve yazım analizi |
+| [server/](server/) | Node.js, Express ve Socket.IO ile oturum yönetimi ve mesajlaşma |
+| [migrations/](migrations/) | PostgreSQL tablolarını oluşturan ve güncelleyen SQL dosyaları |
+| [test/](test/) | Sunucu, tarayıcı ve yazım analizi testleri |
+| [evaluation/](evaluation/) | Yazım analizini denemek için hazırlanan örnekler |
+| [docs/](docs/) | API, gereksinim analizi, test sonuçları ve sunum |
 
-Otomatik analiz, kişi ve sohbet başına ayrı bir küçük sinir ağı (18 giriş, 5 gizli birim, 18 çıkışlı otomatik kodlayıcı) kullanır. Model, yazım özelliklerini yeniden üretmeyi öğrenir. Yeni mesajın yeniden oluşturma hatasını geçmiş örneklerle karşılaştırır. Farklı üslup için en az iki ayrı özellik grubunda belirgin değişim ve yüksek hata gerekir. Bağlantı, e-posta, kullanıcı etiketi ve > ile başlayan alıntılar ayıklanır. Model hazır olduktan sonra çok kısa mesajlarla eğitilmez. İlk iki ardışık sıra dışı metin öğrenmeye katılmaz. Son 24 eğitim örneği tekrar kullanılır. Eşikler deneysel olup gerçek kullanıcı verileriyle doğruluk ölçümü yapılmamıştır. Konu ve üslup değişimleri sonucu etkileyebilir. Model bellekte kalır, sohbet değişince temizlenir ve yüklenen geçmişten tekrar oluşturulur. Eski mesajlar yüklenince, silinince veya düzenlenince sonuçlar değişebilir. Otomatik analiz için sunucuya profil gönderilmez.
-
-Elle karşılaştırma önceki istatistiksel yöntemi kullanır. Seçilen değerlendirme mesajları elle oluşturulan profile otomatik eklenmez. Sonuç yazım benzerliğini gösterir ve kesin kimlik kanıtı değildir. Mesajlaşma ve oturum analiz sonucundan bağımsızdır. Yöntem, deneme sonuçları ve kabul tablosu [Teslim ve kabul testleri](TESLIM.md) belgesindedir.
-
-## Şifreleme ve anahtar kaybı
-
-Mesajlar ve profil örnekleri ayrı AES-256-GCM anahtarlarıyla şifrelenir. Her anahtar, gönderen veya profil sahibi dahil sohbet üyelerinin RSA-OAEP-2048/SHA-256 açık anahtarlarına ayrı ayrı zarflanır. Paketler ilgili sohbete ve hesaba bağlıdır. Profil ve mesaj paketleri farklı doğrulama bağlamları kullanır. Profil örneklerinin metni ve mesaj kimlikleri şifreli paketin içindedir. Sunucu oturumu, üyeliği, paket yapısını ve alıcı anahtar sürümlerini denetler. Profil okuma sohbet üyelerine, kayıt profil sahibine açıktır.
-
-Özel anahtarlar IndexedDB'de hesap bazında dışa aktarılamayan CryptoKey olarak saklanır. Çıkış anahtarları silmez. Tarayıcı verisinin silinmesi, farklı cihaz veya tarayıcı profili ve adres/köken değişikliği anahtarı erişilemez kılabilir. Parola anahtarı geri getirmez. **Anahtarı yenile** açık onay alır. Diğer üyeler yeni parmak izini doğrulamalıdır. Kayıp anahtarla şifrelenmiş geçmiş ve profil sürümü açılamaz. Profil sahibi erişebildiği örneklerle profili açıkça yeniden kaydedebilir. Cihazlar arası aktarım ve yedekleme desteği yoktur.
-
-Mesaj başına 1–1000 JavaScript karakter birimi desteklenir. Geçmiş 50'şer kayıt yüklenir. Kesintiden sonra geçmiş mesaj kimliğiyle birleştirilir. Eski açık metin kayıtları etiketlenir ve analiz örneği olarak seçilemez. Grup adı, üyelik, gönderen, zaman ve yazıyor metaverisi sunucu tarafından görülebilir. İleri gizlilik, bağımsız gönderen imzası ve anahtar şeffaflığı yoktur. Güvenlik, sunulan istemci koduna ve üyelerin parmak izi doğrulamasına bağlıdır.
-
-Web Crypto, IndexedDB ve tarayıcı kilitleri için güvenli bağlam gerekir. Loopback geliştirmede HTTP kullanılabilir. Üç cihazlı kabul testi, her cihazın güvendiği aynı yerel HTTPS kökenini gerektirir. Üretim modu güvenilen bir HTTPS ters vekili ve Secure oturum çerezi kullanır. Node dinleyicisini vekilin arkasında tutun.
+Render yapılandırması [render.yaml](render.yaml) dosyasındadır. Yayında `DATABASE_URL` ve `SESSION_SECRET` ortam değişkenlerinden okunur. Üretim ortamında Node.js sunucusunu HTTPS sağlayan güvenilir bir ters vekilin arkasında çalıştırın.
